@@ -9,15 +9,35 @@ const b64url = buf => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/
 const rand = n => crypto.getRandomValues(new Uint8Array(n));
 const uid = () => b64url(rand(9));
 
-// ---------- IndexedDB ----------
+// ---------- storage: IndexedDB, or localStorage where IndexedDB is blocked (e.g. iOS Lockdown Mode) ----------
+// Both only ever hold encrypted rows and the wrapped keys, never plaintext.
+const LS = {
+  key: (s, k) => 'cx:' + s + ':' + k,
+  async get(s, k) { const v = localStorage.getItem(this.key(s, k)); return v == null ? undefined : JSON.parse(v); },
+  async put(s, k, v) { localStorage.setItem(this.key(s, k), JSON.stringify(v)); },
+  async del(s, k) { localStorage.removeItem(this.key(s, k)); },
+  async all(s) { const p = 'cx:' + s + ':', o = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(p)) o.push(JSON.parse(localStorage.getItem(k))); } return o; },
+  async clear(s) { const p = 'cx:' + s + ':', ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(p)) ks.push(k); } ks.forEach(k => localStorage.removeItem(k)); }
+};
 const IDB = {
-  db: null,
-  open() {
+  db: null, backend: 'none', idbError: '',
+  async open() {
+    try { await this.openIdb(); this.backend = 'indexeddb'; return; }
+    catch (e) { this.idbError = (e && ((e.name && e.name !== 'Error' ? e.name + ': ' : '') + (e.message || ''))) || String(e); }
+    try { localStorage.setItem('cx:probe', '1'); localStorage.removeItem('cx:probe'); }
+    catch (e) { throw new Error('No storage available (IndexedDB: ' + this.idbError + ', localStorage: ' + (e.name || e.message) + ')'); }
+    this.backend = 'localstorage';
+    for (const m of ['get', 'put', 'del', 'all', 'clear']) this[m] = LS[m].bind(LS);
+  },
+  openIdb() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('cortex', 1);
+      if (!window.indexedDB) return rej(new Error('indexedDB missing'));
+      const t = setTimeout(() => rej(new Error('indexedDB timeout')), 4000);
+      let r; try { r = indexedDB.open('cortex', 1); } catch (e) { clearTimeout(t); return rej(e); }
       r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('meta'); d.createObjectStore('rec'); };
-      r.onsuccess = () => { this.db = r.result; res(); };
-      r.onerror = () => rej(r.error);
+      r.onsuccess = () => { clearTimeout(t); this.db = r.result; res(); };
+      r.onerror = () => { clearTimeout(t); rej(r.error || new Error('indexedDB error')); };
+      r.onblocked = () => { clearTimeout(t); rej(new Error('indexedDB blocked')); };
     });
   },
   tx(store, mode, fn) {

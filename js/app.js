@@ -1,6 +1,6 @@
 'use strict';
 // Cortex app: views and interactions. All data comes from Store (decrypted in memory while unlocked).
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const $ = s => document.querySelector(s);
 const view = $('#view');
 const pad = n => String(n).padStart(2, '0');
@@ -501,7 +501,8 @@ function settingsSheet() {
   <h3 class="sec">Backup</h3><div class="card"><p class="mute" style="font-size:13px;margin:0 0 8px">The backup file stays encrypted with your password. Save it in Files or iCloud Drive.</p>
    <button type="button" class="btn wide" data-act="exportBk">Export encrypted backup</button>
    <label class="btn wide" style="margin-top:8px">Import backup<input type="file" id="importBk" accept=".json,application/json" hidden></label></div>
-  <h3 class="sec">App</h3><div class="card"><p style="margin:0 0 8px">Version ${APP_VERSION} · ${standalone ? 'installed' : 'running in browser'} · ${navigator.onLine ? 'online' : 'offline'}</p>
+  <h3 class="sec">App</h3><div class="card"><p style="margin:0 0 8px">Version ${APP_VERSION} · ${standalone ? 'installed' : 'running in browser'} · ${navigator.onLine ? 'online' : 'offline'} · offline cache ${navigator.serviceWorker && navigator.serviceWorker.controller ? 'active' : 'not active'}</p>
+   <p class="mute" style="font:12px ui-monospace,Menlo,monospace;margin:0 0 10px">${esc(S.diag ? diagText(S.diag) : '')}</p>
    <button type="button" class="btn wide" data-act="checkUpdate">Check for update</button>
    ${standalone ? '' : '<p class="mute" style="font-size:13px;margin:10px 0 0">Install: Safari → Share → Add to Home Screen. Data in the browser and in the installed app are separate.</p>'}</div>
   <h3 class="sec">Danger zone</h3><div class="card"><button type="button" class="btn danger wide" data-act="erase">Erase all data on this device</button></div>`, true);
@@ -714,8 +715,10 @@ function showBanner(html) { const b = $('#banner'); b.innerHTML = html; b.hidden
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').then(reg => {
     S.swReg = reg;
-    const watch = w => w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) showBanner('<span>An update is ready.</span><button type="button" class="btn sm pri" data-act="applyUpdate">Update now</button>'); });
-    if (reg.waiting && navigator.serviceWorker.controller) showBanner('<span>An update is ready.</span><button type="button" class="btn sm pri" data-act="applyUpdate">Update now</button>');
+    // While locked nothing can be lost, so updates apply at once; while unlocked the user decides.
+    const ready = () => { if (!Vault.dek && reg.waiting) reg.waiting.postMessage('skip'); else showBanner('<span>An update is ready.</span><button type="button" class="btn sm pri" data-act="applyUpdate">Update now</button>'); };
+    const watch = w => w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ready(); });
+    if (reg.waiting && navigator.serviceWorker.controller) ready();
     reg.addEventListener('updatefound', () => watch(reg.installing));
   }).catch(err => console.warn('SW failed', err));
   let reloading = false;
@@ -724,10 +727,29 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 addEventListener('online', () => { if (Vault.dek) syncInbox().then(r => { if (r.n) { toast(r.n + ' new from Claude'); render(); } }); });
 
 // ---------- boot ----------
+async function diagnose() {
+  const d = { secure: !!window.isSecureContext, crypto: !!(window.crypto && crypto.getRandomValues), subtle: !!(window.crypto && crypto.subtle), idb: !!window.indexedDB, ls: false, ops: {} };
+  try { localStorage.setItem('cx:probe', '1'); localStorage.removeItem('cx:probe'); d.ls = true; } catch (e) { }
+  if (d.subtle) {
+    const t = async (name, fn) => { try { await fn(); d.ops[name] = 'ok'; } catch (e) { d.ops[name] = (e && e.name) || 'fail'; } };
+    await t('aes-gcm', () => crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']));
+    await t('pbkdf2', () => crypto.subtle.importKey('raw', new Uint8Array(8), 'PBKDF2', false, ['deriveKey']));
+    await t('ecdh', () => crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']));
+    await t('hkdf', () => crypto.subtle.importKey('raw', new Uint8Array(32), 'HKDF', false, ['deriveKey']));
+  }
+  return d;
+}
+function diagText(d) {
+  return `secure context ${d.secure ? 'yes' : 'NO'} · crypto ${d.crypto ? 'yes' : 'NO'} · Web Crypto ${d.subtle ? 'yes' : 'NO'}${Object.keys(d.ops).length ? ' (' + Object.entries(d.ops).map(([k, v]) => k + ' ' + v).join(', ') + ')' : ''} · IndexedDB ${d.idb ? 'yes' : 'NO'} · localStorage ${d.ls ? 'yes' : 'NO'} · storage used: ${IDB.backend}${IDB.idbError ? ' (IndexedDB: ' + IDB.idbError + ')' : ''}`;
+}
 (async () => {
+  const d = await diagnose(); S.diag = d;
   try {
-    if (!window.crypto || !crypto.subtle || !window.indexedDB) throw new Error('This browser lacks Web Crypto or IndexedDB.');
+    const bad = !d.subtle || Object.values(d.ops).some(v => v !== 'ok');
+    if (bad) throw new Error('Encryption (Web Crypto) is blocked here.');
     await IDB.open();
     showLock(!(await Vault.exists()));
-  } catch (e) { $('#lockMsg').textContent = 'Cannot start: ' + e.message; }
+  } catch (e) {
+    $('#lockMsg').innerHTML = '<b>Cannot start:</b> ' + esc(e.message) + '<br><br><span style="font:12px ui-monospace,Menlo,monospace">' + esc(diagText(d)) + '</span><br><br>Please send a screenshot of this screen to Claude.';
+  }
 })();

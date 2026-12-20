@@ -1,6 +1,6 @@
 'use strict';
 // Offline cache for the app shell. Bump VERSION with every release: the app then shows "Update ready".
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const CACHE = 'cortex-' + VERSION;
 const SHELL = ['./', 'index.html', 'app.css', 'js/core.js', 'js/md.js', 'js/map.js', 'js/app.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png'];
 
