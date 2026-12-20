@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+<radialGradient id="g" cx="50%" cy="46%" r="50%"><stop offset="0" stop-color="#ffffff"/><stop offset=".07" stop-color="#e9e7ff"/><stop offset=".22" stop-color="#7d8cff" stop-opacity=".45"/><stop offset=".6" stop-color="#7d8cff" stop-opacity="0"/></radialGradient>
+<radialGradient id="o" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff2d0"/><stop offset=".3" stop-color="#ffb347" stop-opacity=".7"/><stop offset="1" stop-color="#ffb347" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="512" height="512" rx="112" fill="#07070b"/>
+<g fill="none" stroke-width="7" stroke-linecap="round">
+<path d="M256 236 C220 190 170 160 112 138" stroke="#4fc1c6"/>
+<path d="M256 236 C270 180 300 130 348 96" stroke="#7d8cff"/>
+<path d="M256 236 C310 220 360 214 418 236" stroke="#e0294a"/>
+<path d="M256 236 C200 240 150 262 96 300" stroke="#ff7a59"/>
+<path d="M256 236 C300 270 340 320 372 372" stroke="#9fb0c4"/>
+<path d="M256 236 C254 300 262 360 256 410" stroke="#ffb347"/>
+<path d="M170 162 C160 130 150 112 128 92 M312 128 C300 104 300 86 306 62 M360 220 C380 190 400 178 430 170 M150 268 C130 250 110 246 80 250" stroke-opacity=".7" stroke-width="5" stroke="#c9c6ff"/>
+</g>
+<circle cx="256" cy="232" r="170" fill="url(#g)"/>
+<circle cx="256" cy="414" r="40" fill="url(#o)"/>
+<circle cx="256" cy="232" r="16" fill="#fff"/>
+</svg>

@@ -1,0 +1,196 @@
+'use strict';
+// Cortex core: encoding helpers, IndexedDB, the encrypted vault, the record store and the inbox sync.
+// Nothing in here ever sends user data anywhere: the only network calls read inbox/ files from this site.
+
+const enc = new TextEncoder(), dec = new TextDecoder();
+function b64(buf) { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); }
+function ub64(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
+const b64url = buf => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const rand = n => crypto.getRandomValues(new Uint8Array(n));
+const uid = () => b64url(rand(9));
+
+// ---------- IndexedDB ----------
+const IDB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('cortex', 1);
+      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('meta'); d.createObjectStore('rec'); };
+      r.onsuccess = () => { this.db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  tx(store, mode, fn) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(store, mode), s = t.objectStore(store);
+      let out; const r = fn(s); if (r) r.onsuccess = () => { out = r.result; };
+      t.oncomplete = () => res(out); t.onerror = t.onabort = () => rej(t.error);
+    });
+  },
+  get(s, k) { return this.tx(s, 'readonly', st => st.get(k)); },
+  put(s, k, v) { return this.tx(s, 'readwrite', st => st.put(v, k)); },
+  del(s, k) { return this.tx(s, 'readwrite', st => st.delete(k)); },
+  all(s) { return this.tx(s, 'readonly', st => st.getAll()); },
+  clear(s) { return this.tx(s, 'readwrite', st => st.clear()); }
+};
+
+// ---------- Vault ----------
+// meta.vault = { salt, iter, iv, wrapped (data key under the password key), piv, encPriv (inbox private key under the data key), pub }
+const ITER = 600000;
+const Vault = {
+  dek: null, priv: null, meta: null,
+  async kek(pass, salt, iter) {
+    const base = await crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  },
+  async exists() { return !!(await IDB.get('meta', 'vault')); },
+  async create(pass) {
+    const salt = rand(16), kek = await this.kek(pass, salt, ITER);
+    const dekRaw = rand(32), iv = rand(12);
+    const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('cortex-dek') }, kek, dekRaw);
+    const dek = await crypto.subtle.importKey('raw', dekRaw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    dekRaw.fill(0);
+    const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+    const piv = rand(12);
+    const encPriv = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: piv, additionalData: enc.encode('cortex-priv') }, dek, enc.encode(JSON.stringify(jwk)));
+    const pub = await crypto.subtle.exportKey('raw', kp.publicKey);
+    const meta = { v: 1, salt: b64(salt), iter: ITER, iv: b64(iv), wrapped: b64(wrapped), piv: b64(piv), encPriv: b64(encPriv), pub: b64(pub) };
+    await IDB.put('meta', 'vault', meta);
+    this.meta = meta; this.dek = dek;
+    this.priv = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  },
+  async unwrap(pass, meta) {
+    const kek = await this.kek(pass, ub64(meta.salt), meta.iter);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(meta.iv), additionalData: enc.encode('cortex-dek') }, kek, ub64(meta.wrapped)));
+  },
+  async unlock(pass) {
+    const meta = await IDB.get('meta', 'vault');
+    let dekRaw;
+    try { dekRaw = await this.unwrap(pass, meta); } catch (e) { throw new Error('wrong'); }
+    const dek = await crypto.subtle.importKey('raw', dekRaw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    dekRaw.fill(0);
+    const jwk = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(meta.piv), additionalData: enc.encode('cortex-priv') }, dek, ub64(meta.encPriv))));
+    this.priv = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    this.meta = meta; this.dek = dek;
+  },
+  async changePass(oldPass, newPass) {
+    const meta = await IDB.get('meta', 'vault');
+    let dekRaw;
+    try { dekRaw = await this.unwrap(oldPass, meta); } catch (e) { throw new Error('wrong'); }
+    const salt = rand(16), iv = rand(12), kek = await this.kek(newPass, salt, ITER);
+    const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('cortex-dek') }, kek, dekRaw);
+    dekRaw.fill(0);
+    Object.assign(meta, { salt: b64(salt), iter: ITER, iv: b64(iv), wrapped: b64(wrapped) });
+    await IDB.put('meta', 'vault', meta); this.meta = meta;
+  },
+  lock() { this.dek = null; this.priv = null; },
+  pairCode() { return 'cortex-pub:' + b64url(ub64(this.meta.pub)); },
+  async seal(obj) {
+    const iv = rand(12);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(obj.id) }, this.dek, enc.encode(JSON.stringify(obj)));
+    return { id: obj.id, iv: b64(iv), ct: b64(ct) };
+  },
+  async open(box) {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(box.iv), additionalData: enc.encode(box.id) }, this.dek, ub64(box.ct));
+    return JSON.parse(dec.decode(pt));
+  },
+  // Inbox envelope from Claude: ECDH P-256 (ephemeral key) + HKDF-SHA256 + AES-256-GCM
+  async openInbox(env) {
+    const epk = await crypto.subtle.importKey('raw', ub64(env.epk), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: epk }, this.priv, 256);
+    const hk = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('cortex-inbox-v1'), info: enc.encode(env.id) }, hk, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(env.iv), additionalData: enc.encode(env.id) }, key, ub64(env.ct));
+    return JSON.parse(dec.decode(pt));
+  }
+};
+
+// ---------- Store (decrypted records live in memory only while unlocked) ----------
+const Store = {
+  recs: new Map(),
+  async load() {
+    this.recs.clear();
+    for (const row of await IDB.all('rec')) {
+      try { const r = await Vault.open(row); this.recs.set(r.id, r); } catch (e) { console.warn('unreadable record', row.id); }
+    }
+  },
+  list(type) { const o = []; for (const r of this.recs.values()) if (r.type === type) o.push(r); return o; },
+  get(id) { return this.recs.get(id); },
+  async put(r, keepTime) {
+    if (!r.id) r.id = uid();
+    const now = Date.now();
+    if (!r.created) r.created = now;
+    if (!keepTime || !r.updated) r.updated = now;
+    this.recs.set(r.id, r);
+    await IDB.put('rec', r.id, await Vault.seal(r));
+    return r;
+  },
+  async del(id) { this.recs.delete(id); await IDB.del('rec', id); },
+  sys() { return this.get('sys') || { id: 'sys', type: 'sys', seen: [], lockMin: 5, notebooks: ['Daily', 'System', 'Ideas', 'Projects'], lastSync: 0 }; },
+  clear() { this.recs.clear(); }
+};
+
+// ---------- Inbox sync (read-only: fetches encrypted files that Claude placed in inbox/) ----------
+const ALLOWED_TYPES = new Set(['note', 'map', 'event', 'account', 'category', 'txn', 'recurring']);
+async function applyInbox(msg, ts) {
+  let n = 0;
+  for (const op of msg.ops || []) {
+    if (op.op === 'put' && op.rec && ALLOWED_TYPES.has(op.rec.type) && typeof op.rec.id === 'string') {
+      const cur = Store.get(op.rec.id);
+      const rec = Object.assign({}, op.rec, { src: 'claude' });
+      rec.updated = rec.updated || ts || Date.now();
+      if (cur && (cur.updated || 0) > rec.updated) continue; // you edited it after Claude: keep yours
+      if (!cur || cur.updated !== rec.updated) rec.unread = true;
+      await Store.put(rec, true); n++;
+    } else if (op.op === 'del' && typeof op.id === 'string' && op.id !== 'sys') {
+      const cur = Store.get(op.id);
+      if (cur && cur.src === 'claude') { await Store.del(op.id); n++; }
+    }
+  }
+  return n;
+}
+async function syncInbox() {
+  if (!navigator.onLine) return { offline: true, n: 0 };
+  const sys = Store.sys();
+  const seen = new Set(sys.seen || []);
+  let idx;
+  try {
+    const r = await fetch('inbox/index.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return { n: 0, err: 'HTTP ' + r.status };
+    idx = await r.json();
+  } catch (e) { return { n: 0, err: 'offline' }; }
+  let n = 0, skipped = 0;
+  for (const it of (idx.items || [])) {
+    if (seen.has(it.id) || !/^[A-Za-z0-9_-]{6,64}$/.test(it.id)) continue;
+    try {
+      const env = await (await fetch('inbox/' + it.id + '.json', { cache: 'no-store' })).json();
+      if (env.id !== it.id) throw new Error('id mismatch');
+      const msg = await Vault.openInbox(env);
+      n += await applyInbox(msg, it.ts);
+      seen.add(it.id);
+    } catch (e) {
+      // OperationError = encrypted for another key (e.g. before a reinstall): never retry
+      if (e && e.name === 'OperationError') { seen.add(it.id); skipped++; }
+    }
+  }
+  sys.seen = [...seen]; sys.lastSync = Date.now();
+  await Store.put(sys);
+  return { n, skipped };
+}
+
+// ---------- Backup (stays encrypted with your password) ----------
+async function exportBackup() {
+  const meta = await IDB.get('meta', 'vault');
+  const rows = await IDB.all('rec');
+  return JSON.stringify({ cortexBackup: 1, at: new Date().toISOString(), meta, rows });
+}
+async function importBackup(text, pass) {
+  const b = JSON.parse(text);
+  if (b.cortexBackup !== 1 || !b.meta || !Array.isArray(b.rows)) throw new Error('not a Cortex backup');
+  await Vault.unwrap(pass, b.meta).catch(() => { throw new Error('wrong password for this backup'); });
+  await IDB.clear('rec');
+  for (const row of b.rows) await IDB.put('rec', row.id, row);
+  await IDB.put('meta', 'vault', b.meta);
+}
+async function eraseAll() { await IDB.clear('rec'); await IDB.clear('meta'); }
