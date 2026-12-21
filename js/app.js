@@ -1,6 +1,6 @@
 'use strict';
 // Cortex app: views and interactions. All data comes from Store (decrypted in memory while unlocked).
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const $ = s => document.querySelector(s);
 const view = $('#view');
 const pad = n => String(n).padStart(2, '0');
@@ -540,6 +540,7 @@ function settingsSheet() {
    <textarea readonly id="pairCode" style="width:100%;min-height:74px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);padding:10px;font:13px ui-monospace,Menlo,monospace">${esc(Vault.pairCode())}</textarea>
    <button type="button" class="btn wide" style="margin-top:8px" data-act="copyPair">Copy pairing code</button></div>
   <h3 class="sec">Security</h3><div class="card">
+   <div id="bioBox" style="margin:0 0 14px"></div>
    <label class="field"><span>Auto-lock after</span><select id="lockMin">${[1, 2, 5, 15, 30, 60].map(v => `<option value="${v}" ${v === (sys.lockMin || 5) ? 'selected' : ''}>${v} min</option>`).join('')}</select></label>
    <form data-form="pass"><label class="field"><span>Current password</span><input name="old" type="password" autocomplete="current-password" required></label><label class="field"><span>New password</span><input name="n1" type="password" autocomplete="new-password" required></label><label class="field"><span>Repeat new password</span><input name="n2" type="password" autocomplete="new-password" required></label><button type="submit" class="btn wide">Change password</button></form></div>
   <h3 class="sec">Notebooks</h3><div class="card"><label class="field"><span>Comma separated</span><input id="nbList" value="${esc((sys.notebooks || []).join(', '))}"></label><button type="button" class="btn wide" data-act="saveNbs">Save notebooks</button></div>
@@ -551,11 +552,25 @@ function settingsSheet() {
    <button type="button" class="btn wide" data-act="checkUpdate">Check for update</button>
    ${standalone ? '' : '<p class="mute" style="font-size:13px;margin:10px 0 0">Install: Safari → Share → Add to Home Screen. Data in the browser and in the installed app are separate.</p>'}</div>
   <h3 class="sec">Danger zone</h3><div class="card"><button type="button" class="btn danger wide" data-act="erase">Erase all data on this device</button></div>`, true);
+  bioBox();
+}
+async function bioBox(stage, msg) {
+  const box = $('#bioBox'); if (!box) return;
+  const note = msg ? `<p class="err" style="margin:8px 0 0">${esc(msg)}</p>` : '';
+  if (!Bio.supported()) { box.innerHTML = '<p style="margin:0"><b>Face ID</b></p><p class="mute" style="font-size:13px;margin:4px 0 0">Not available: this browser offers no passkeys.</p>'; return; }
+  if (!stage && await Bio.enabled()) stage = 'on';
+  if (stage === 'on') box.innerHTML = `<div class="toggle"><span><b>Face ID</b><br><span class="mute" style="font-size:13px">On. Face ID opens the vault; your password still works.</span></span><button type="button" data-act="bioOff" aria-pressed="true" aria-label="Turn off Face ID"></button></div>${note}`;
+  else if (stage === 'create') box.innerHTML = `<p style="margin:0 0 8px"><b>Face ID</b> · step 2 of 2</p><button type="button" class="btn pri wide bio" data-act="bioReg">Set up Face ID</button>${note}`;
+  else if (stage === 'confirm') box.innerHTML = `<p style="margin:0 0 8px"><b>Face ID</b> · one more look</p><button type="button" class="btn pri wide bio" data-act="bioConf">Confirm with Face ID</button>${note}`;
+  else box.innerHTML = `<form data-form="bio"><div class="toggle"><span><b>Face ID</b><br><span class="mute" style="font-size:13px">Unlock with your face instead of typing. Enter your password once to turn it on.</span></span></div><label class="field" style="margin-top:8px"><span>Password</span><input name="pw" type="password" autocomplete="current-password" required></label><button type="submit" class="btn wide">Continue</button></form>${note}`;
 }
 
 // ---------- actions ----------
 const ACT = {
   tab: el => { S.tab = el.dataset.tab; closeSheet(); render(); window.scrollTo(0, 0); animateView(); },
+  bioReg: async () => { try { const done = await Bio.register(); if (done) { bioBox('on'); toast('Face ID is on'); } else bioBox('confirm'); } catch (err) { Bio.drop(); bioBox(null, bioMsg(err)); } },
+  bioConf: async () => { try { await Bio.confirm(); bioBox('on'); toast('Face ID is on'); } catch (err) { Bio.drop(); bioBox(null, bioMsg(err)); } },
+  bioOff: async () => { if (!confirm('Turn off Face ID? You will unlock with your password.')) return; await Bio.disable(); bioBox(); toast('Face ID is off'); },
   setTheme: el => { Look.set({ theme: el.dataset.v }); document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', b === el)); },
   setBg: el => { Look.set({ bg: el.dataset.v }); el.parentNode.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b === el)); },
   setMotion: el => { Look.set({ motion: !Look.s.motion }); el.setAttribute('aria-pressed', String(Look.s.motion)); },
@@ -699,6 +714,9 @@ document.addEventListener('submit', async e => {
     if (fd.get('n1') !== fd.get('n2')) return toast('New passwords differ');
     if (String(fd.get('n1')).length < 6) return toast('At least 6 characters');
     try { await Vault.changePass(fd.get('old'), fd.get('n1')); f.reset(); toast('Password changed'); } catch (err) { toast('Current password is wrong'); }
+  } else if (f.dataset.form === 'bio') {
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Checking…';
+    try { await Bio.check(new FormData(f).get('pw')); bioBox('create'); } catch (err) { bioBox(null, bioMsg(err)); }
   } else if (f.dataset.form === 'note') saveNoteForm();
   else if (f.dataset.form === 'event') ACT.saveEvent();
   else if (f.dataset.form === 'txn') ACT.saveTxn();
@@ -707,7 +725,7 @@ document.addEventListener('submit', async e => {
 // ---------- lock / unlock ----------
 let idleAt = Date.now(), hiddenAt = 0;
 function lockApp() {
-  closeMapView(); closeSheet(); Vault.lock(); Store.clear(); view.innerHTML = '';
+  closeMapView(); closeSheet(); Bio.drop(); Vault.lock(); Store.clear(); view.innerHTML = '';
   $('#app').hidden = true; showLock(false);
 }
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { idleAt = Date.now(); }, true));
@@ -731,6 +749,8 @@ function showLock(first) {
   $('#passLabel').textContent = first ? 'Choose a password' : 'Password';
   $('#pass').autocomplete = first ? 'new-password' : 'current-password';
   $('#lockBtn').textContent = first ? 'Create encrypted vault' : 'Unlock';
+  $('#bioBtn').hidden = $('#pwBtn').hidden = $('#bioErr').hidden = true;
+  if (!first && Bio.supported()) Bio.enabled().then(on => { if (!on) return; $('#bioBtn').hidden = $('#pwBtn').hidden = false; $('#lockForm').hidden = true; $('#pass').blur(); }).catch(() => { });
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   $('#lockMsg').innerHTML = first
     ? 'Everything is encrypted on this device with this password. There is no reset: if you forget it, the data is gone.' + (standalone ? '' : '<br><br><b>Tip:</b> install first (Share → Add to Home Screen) and set up inside the installed app.')
@@ -750,14 +770,36 @@ $('#lockForm').addEventListener('submit', async e => {
   try {
     if (first) { await Vault.create(p); await seed(); } else await Vault.unlock(p);
     $('#pass').value = ''; $('#pass2').value = '';
-    await Store.load(); await runRecurring();
-    $('#lock').hidden = true; $('#app').hidden = false; idleAt = Date.now();
-    S.tab = 'home'; render(); animateView();
-    syncInbox().then(r => { if (r && r.n) { toast(r.n + ' new from Claude'); render(); } }).catch(() => { });
+    await afterUnlock();
   } catch (err) {
     $('#lockErr').textContent = err.message === 'wrong' ? 'Wrong password.' : 'Error: ' + err.message;
   } finally { btn.disabled = false; btn.textContent = first ? 'Create encrypted vault' : 'Unlock'; }
 });
+async function afterUnlock() {
+  await Store.load(); await runRecurring();
+  $('#lock').hidden = true; $('#app').hidden = false; idleAt = Date.now();
+  S.tab = 'home'; render(); animateView();
+  syncInbox().then(r => { if (r && r.n) { toast(r.n + ' new from Claude'); render(); } }).catch(() => { });
+}
+function bioMsg(err) {
+  const n = err && (err.name || ''), m = err && err.message;
+  if (m === 'wrong') return 'Wrong password.';
+  if (m === 'noprf') return 'This iPhone cannot use Face ID keys for websites here. It needs iOS 18 or later; Lockdown Mode may also block it. Your password still works.';
+  if (m === 'expired') return 'Took too long. Start again.';
+  if (m === 'biofail') return 'Face ID key no longer matches. Use your password, then set up Face ID again.';
+  if (n === 'NotAllowedError') return 'Cancelled.';
+  if (n === 'InvalidStateError') return 'A Face ID key already exists for this app. Remove “Cortex” in Settings → Passwords, then try again.';
+  if (n === 'SecurityError') return 'Face ID is not allowed on this address.';
+  return 'Face ID failed: ' + (m || n || 'unknown error');
+}
+$('#bioBtn').addEventListener('click', async () => {
+  const b = $('#bioBtn'); b.disabled = true; $('#bioErr').hidden = true;
+  try { await Bio.unlock(); await afterUnlock(); }
+  catch (err) { $('#bioErr').textContent = bioMsg(err); $('#bioErr').hidden = false; if (err && err.message === 'biofail') ACT_pw(); }
+  finally { b.disabled = false; }
+});
+function ACT_pw() { $('#lockForm').hidden = false; $('#pwBtn').hidden = true; setTimeout(() => $('#pass').focus(), 60); }
+$('#pwBtn').addEventListener('click', ACT_pw);
 async function seed() {
   await Store.put({ id: 'sys', type: 'sys', seen: [], lockMin: 5, notebooks: ['Daily', 'System', 'Ideas', 'Projects'], lastSync: 0 });
   const cats = [['Rent', '#e0294a', 0], ['Groceries', '#5ad19a', 0], ['Eating out', '#ff7a59', 0], ['Transport', '#4f9dff', 0], ['Subscriptions', '#c79bff', 0], ['Hardware & tech', '#4fc1c6', 0], ['Health', '#ff8fab', 0], ['Leisure', '#ffb347', 0], ['Other', '#9fb0c4', 0]];

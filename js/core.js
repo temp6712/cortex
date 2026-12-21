@@ -88,6 +88,9 @@ const Vault = {
     const meta = await IDB.get('meta', 'vault');
     let dekRaw;
     try { dekRaw = await this.unwrap(pass, meta); } catch (e) { throw new Error('wrong'); }
+    await this.openRaw(dekRaw, meta);
+  },
+  async openRaw(dekRaw, meta) {
     const dek = await crypto.subtle.importKey('raw', dekRaw, 'AES-GCM', false, ['encrypt', 'decrypt']);
     dekRaw.fill(0);
     const jwk = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(meta.piv), additionalData: enc.encode('cortex-priv') }, dek, ub64(meta.encPriv))));
@@ -123,6 +126,74 @@ const Vault = {
     const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('cortex-inbox-v1'), info: enc.encode(env.id) }, hk, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(env.iv), additionalData: enc.encode(env.id) }, key, ub64(env.ct));
     return JSON.parse(dec.decode(pt));
+  }
+};
+
+// ---------- Face ID / Touch ID ----------
+// A passkey with the WebAuthn PRF extension yields a secret only after Face ID succeeds.
+// That secret (via HKDF) wraps a second copy of the data key: Face ID really opens the vault,
+// it is not a switch in front of it. The password copy stays as the fallback.
+const Bio = {
+  supported() { return !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create); },
+  async prf(cid, salt) {
+    const cred = await navigator.credentials.get({ publicKey: { challenge: rand(32), rpId: location.hostname, allowCredentials: [{ type: 'public-key', id: cid }], userVerification: 'required', timeout: 60000, extensions: { prf: { eval: { first: salt } } } } });
+    const r = cred && cred.getClientExtensionResults().prf;
+    if (!r || !r.results || !r.results.first) throw new Error('noprf');
+    return new Uint8Array(r.results.first);
+  },
+  async key(out) {
+    const hk = await crypto.subtle.importKey('raw', out, 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('cortex-bio-v1'), info: enc.encode('dek') }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  },
+  // Setup runs in steps because Safari only allows a passkey prompt right after a tap:
+  // 1. check(pass) verifies the password (slow PBKDF2) and holds the data key for 2 minutes,
+  // 2. register() creates the passkey (tap), 3. confirm() reads the PRF secret if step 2 did not return it (tap).
+  pend: null,
+  async check(pass) {
+    const meta = await IDB.get('meta', 'vault');
+    let dekRaw; try { dekRaw = await Vault.unwrap(pass, meta); } catch (e) { throw new Error('wrong'); }
+    this.drop(); this.pend = { dekRaw, meta, t: setTimeout(() => this.drop(), 120000) };
+  },
+  drop() { if (this.pend) { clearTimeout(this.pend.t); if (this.pend.dekRaw) this.pend.dekRaw.fill(0); this.pend = null; } },
+  async register() {
+    const p = this.pend; if (!p) throw new Error('expired');
+    const salt = rand(32);
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { name: 'Cortex', id: location.hostname }, user: { id: rand(16), name: 'Cortex vault', displayName: 'Cortex' }, challenge: rand(32),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
+      timeout: 60000, extensions: { prf: { eval: { first: salt } } } } });
+    const ext = cred.getClientExtensionResults().prf || {};
+    if (ext.enabled === false) { this.drop(); throw new Error('noprf'); }
+    p.cid = new Uint8Array(cred.rawId); p.salt = salt;
+    if (ext.results && ext.results.first) { await this.finish(new Uint8Array(ext.results.first)); return true; }
+    return false; // needs confirm()
+  },
+  async confirm() {
+    const p = this.pend; if (!p || !p.cid) throw new Error('expired');
+    await this.finish(await this.prf(p.cid, p.salt));
+  },
+  async finish(out) {
+    const p = this.pend;
+    try {
+      const k = await this.key(out); out.fill(0);
+      const iv = rand(12);
+      const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('cortex-dek-bio') }, k, p.dekRaw);
+      const meta = await IDB.get('meta', 'vault');
+      meta.bio = { v: 1, cid: b64(p.cid), salt: b64(p.salt), iv: b64(iv), wrapped: b64(wrapped) };
+      await IDB.put('meta', 'vault', meta); Vault.meta = meta;
+    } finally { this.drop(); }
+  },
+  async disable() { const meta = await IDB.get('meta', 'vault'); delete meta.bio; await IDB.put('meta', 'vault', meta); Vault.meta = meta; },
+  async enabled() { const m = await IDB.get('meta', 'vault'); return !!(m && m.bio); },
+  async unlock() {
+    const meta = await IDB.get('meta', 'vault'); if (!meta || !meta.bio) throw new Error('nobio');
+    const out = await this.prf(ub64(meta.bio.cid), ub64(meta.bio.salt));
+    const k = await this.key(out); out.fill(0);
+    let dekRaw;
+    try { dekRaw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(meta.bio.iv), additionalData: enc.encode('cortex-dek-bio') }, k, ub64(meta.bio.wrapped))); }
+    catch (e) { throw new Error('biofail'); }
+    await Vault.openRaw(dekRaw, meta);
   }
 };
 
@@ -211,6 +282,7 @@ async function importBackup(text, pass) {
   await Vault.unwrap(pass, b.meta).catch(() => { throw new Error('wrong password for this backup'); });
   await IDB.clear('rec');
   for (const row of b.rows) await IDB.put('rec', row.id, row);
+  delete b.meta.bio; // a Face ID key belongs to the install that made it
   await IDB.put('meta', 'vault', b.meta);
 }
 async function eraseAll() { await IDB.clear('rec'); await IDB.clear('meta'); }
