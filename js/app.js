@@ -1,6 +1,6 @@
 'use strict';
 // Cortex app: views and interactions. All data comes from Store (decrypted in memory while unlocked).
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const $ = s => document.querySelector(s);
 const view = $('#view');
 const pad = n => String(n).padStart(2, '0');
@@ -601,9 +601,9 @@ const ACT = {
   // settings
   saveNbs: async () => { const sys = Store.sys(); sys.notebooks = [...new Set(($('#nbList').value || '').split(',').map(s => s.trim()).filter(Boolean))]; if (!sys.notebooks.length) sys.notebooks = ['Daily']; await Store.put(sys); toast('Saved'); render(); },
   exportBk: async () => { download('cortex-backup-' + today() + '.json', await exportBackup(), 'application/json'); toast('Backup created'); },
-  checkUpdate: async () => { if (!S.swReg) return toast('Updates need the installed app online'); try { await S.swReg.update(); toast(S.swReg.waiting || S.swReg.installing ? 'Update found' : 'You have the latest version'); } catch (e) { toast('Offline'); } },
+  checkUpdate: async () => { if (!S.swReg) return plainUpdateCheck(true); try { await S.swReg.update(); toast(S.swReg.waiting || S.swReg.installing ? 'Update found' : 'You have the latest version'); } catch (e) { toast('Offline'); } },
   erase: async () => { if (prompt('This deletes every note, map, appointment and number on this device. Type ERASE to confirm.') !== 'ERASE') return; await eraseAll(); location.reload(); },
-  applyUpdate: () => { if (S.swReg && S.swReg.waiting) S.swReg.waiting.postMessage('skip'); }
+  applyUpdate: () => { if (S.swReg && S.swReg.waiting) S.swReg.waiting.postMessage('skip'); else hardReload(); }
 };
 
 document.addEventListener('click', e => {
@@ -663,7 +663,7 @@ function lockApp() {
 setInterval(() => { if (Vault.dek && Date.now() - idleAt > (Store.sys().lockMin || 5) * 60000) lockApp(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
-  else if (Vault.dek && hiddenAt && Date.now() - hiddenAt > (Store.sys().lockMin || 5) * 60000) lockApp();
+  else { if (Vault.dek && hiddenAt && Date.now() - hiddenAt > (Store.sys().lockMin || 5) * 60000) lockApp(); plainUpdateCheck(false); }
 });
 function showLock(first) {
   $('#lock').hidden = false;
@@ -724,6 +724,31 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) return; reloading = true; location.reload(); });
 }
+// ---------- updates without a service worker (Lockdown Mode has none) ----------
+// The live version is read from sw.js, so bumping VERSION there is all a release needs.
+const SHELL_FILES = ['./', 'index.html', 'app.css', 'js/core.js', 'js/md.js', 'js/map.js', 'js/app.js', 'manifest.webmanifest'];
+let plainCheckedAt = 0;
+async function remoteVersion() {
+  try { const r = await fetch('sw.js', { cache: 'no-store' }); if (!r.ok) return null; const m = /VERSION = '([^']+)'/.exec(await r.text()); return m ? m[1] : null; } catch (e) { return null; }
+}
+async function hardReload() {
+  try { await Promise.all(SHELL_FILES.map(u => fetch(u, { cache: 'reload' }))); } catch (e) { /* offline: reload what we have */ }
+  location.reload();
+}
+async function plainUpdateCheck(manual) {
+  if (navigator.serviceWorker && navigator.serviceWorker.controller) return;
+  if (!manual && Date.now() - plainCheckedAt < 60000) return;
+  plainCheckedAt = Date.now();
+  const v = await remoteVersion();
+  if (!v) { if (manual) toast('Offline'); return; }
+  if (v === APP_VERSION) { if (manual) toast('You have the latest version'); return; }
+  let tried = null; try { tried = sessionStorage.getItem('cx-upd'); sessionStorage.setItem('cx-upd', v); } catch (e) { }
+  // While locked nothing can be lost, so apply at once (only one automatic try per version, so a stale cache cannot loop).
+  if (!Vault.dek && tried !== v) return hardReload();
+  showBanner(`<span>Update ${esc(v)} is ready.</span><button type="button" class="btn sm pri" data-act="applyUpdate">Update now</button>`);
+  if (manual) toast('Update found');
+}
+setTimeout(() => plainUpdateCheck(false), 3000);
 addEventListener('online', () => { if (Vault.dek) syncInbox().then(r => { if (r.n) { toast(r.n + ' new from Claude'); render(); } }); });
 
 // ---------- boot ----------
