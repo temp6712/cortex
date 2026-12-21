@@ -8,13 +8,17 @@ const THEMES = {
   obsidian: { acc: '#d4af37', name: 'Obsidian', bg: '#070605', glow: ['#d4af37', '#8a6a1f', '#4a3a16'], light: false, fx: 'silk', bar: '#0b0a08' },
   glass: { acc: '#0a84ff', name: 'Liquid Glass', bg: '#05061a', glow: ['#5e5ce6', '#0a84ff', '#bf5af2'], light: false, fx: 'aurora', bar: '#0a0b22' },
   midnight: { acc: '#30d5c8', name: 'Midnight Aurora', bg: '#020b14', glow: ['#30d5c8', '#34c759', '#5e5ce6'], light: false, fx: 'stars', bar: '#06121c' },
-  pearl: { acc: '#a8823a', name: 'Pearl', bg: '#f3f1ec', glow: ['#e9d6b1', '#c9d6ea', '#efd3dc'], light: true, fx: 'gradient', bar: '#f3f1ec' }
+  pearl: { acc: '#a8823a', name: 'Pearl', bg: '#f3f1ec', glow: ['#e9d6b1', '#c9d6ea', '#efd3dc'], light: true, fx: 'gradient', bar: '#f3f1ec' },
+  term: { acc: '#33ff77', name: 'Terminal · Phosphor', short: 'Phosphor', bg: '#010a04', glow: ['#33ff77', '#0f7a35', '#063d1a'], light: false, fx: 'term', bar: '#010a04', term: true },
+  'term-amber': { acc: '#ffb000', name: 'Terminal · Amber', short: 'Amber', bg: '#0a0600', glow: ['#ffb000', '#8a5a00', '#3d2800'], light: false, fx: 'term', bar: '#0a0600', term: true },
+  'term-ice': { acc: '#00e5ff', name: 'Terminal · Ice', short: 'Ice', bg: '#00070c', glow: ['#00e5ff', '#00708a', '#00303d'], light: false, fx: 'term', bar: '#00070c', term: true },
+  'term-mono': { acc: '#f2f2f2', name: 'Terminal · Mono', short: 'Mono', bg: '#000000', glow: ['#ffffff', '#6a6a6a', '#2a2a2a'], light: false, fx: 'term', bar: '#000000', term: true }
 };
 const ACCENTS = [['', 'Theme'], ['#d4af37', 'Gold'], ['#0a84ff', 'Blue'], ['#30d5c8', 'Teal'], ['#ff375f', 'Rose'], ['#bf5af2', 'Violet'], ['#ff9f0a', 'Amber'], ['#34c759', 'Green'], ['#e5e5ea', 'Silver']];
-const BACKGROUNDS = { auto: 'Theme default', aurora: 'Aurora', stars: 'Starfield', silk: 'Silk', gradient: 'Gradient', none: 'Plain' };
+const BACKGROUNDS = { auto: 'Theme default', aurora: 'Aurora', stars: 'Starfield', silk: 'Silk', term: 'Terminal grid', gradient: 'Gradient', none: 'Plain' };
 
 const Look = {
-  s: { theme: 'obsidian', bg: 'auto', motion: true, accent: '', font: 'system', size: 'm', lockClock: true, privacy: false, start: 'home' },
+  s: { theme: 'obsidian', bg: 'auto', motion: true, accent: '', font: 'system', size: 'm', privacy: false, start: 'home', hide: [] },
   load() {
     try { Object.assign(this.s, JSON.parse(localStorage.getItem('cx-look') || '{}')); } catch (e) { }
     if (!THEMES[this.s.theme]) this.s.theme = 'obsidian';
@@ -26,11 +30,13 @@ const Look = {
     this.apply();
   },
   theme() { return THEMES[this.s.theme]; },
+  isTerm() { return !!this.theme().term; },
   fx() { return this.s.bg === 'auto' ? this.theme().fx : this.s.bg; },
   motion() { return this.s.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches; },
   apply() {
     const t = this.theme(), root = document.documentElement;
     root.dataset.look = this.s.theme;
+    if (t.term) root.dataset.term = '1'; else delete root.dataset.term;
     root.classList.toggle('nomotion', !this.motion());
     root.classList.toggle('privacy', !!this.s.privacy);
     root.dataset.font = this.s.font; root.dataset.size = this.s.size;
@@ -39,7 +45,6 @@ const Look = {
       const v = parseInt(a.slice(1), 16), lum = (.299 * (v >> 16 & 255) + .587 * (v >> 8 & 255) + .114 * (v & 255)) / 255;
       root.style.setProperty('--acc', a); root.style.setProperty('--accsoft', a + '2e'); root.style.setProperty('--acc-ink', lum > .6 ? '#141414' : '#fff');
     } else ['--acc', '--accsoft', '--acc-ink'].forEach(k => root.style.removeProperty(k));
-    const lk = document.getElementById('lock'); if (lk) lk.classList.toggle('noclock', !this.s.lockClock);
     const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t.bg;
     Bg.restart();
   }
@@ -68,7 +73,7 @@ const Bg = {
   kick() { if (!this.raf && this.cv && !this.cv.hidden) this.raf = requestAnimationFrame(n => this.loop(n)); },
   loop(now) {
     this.raf = 0;
-    const paused = document.hidden || !Look.motion() || this.kind === 'gradient' || document.querySelector('.mapwrap');
+    const paused = document.hidden || !Look.motion() || this.kind === 'gradient' || document.querySelector('.mapwrap,#lock.min:not([hidden])');
     if (paused) return;
     if (now - this.last >= 33) { this.t += Math.min(.05, (now - this.last) / 1000 || .033); this.last = now; this.draw(this.t); }
     this.raf = requestAnimationFrame(n => this.loop(n));
@@ -101,6 +106,25 @@ const Bg = {
         c.globalAlpha = (th.light ? .25 : .9) * tw * (.35 + z * .65); c.fillStyle = th.light ? '#7a6a4a' : '#fff';
         const s = .5 + z * 1.1; c.fillRect(px, py, s, s);
       }
+    } else if (k === 'term') {
+      // phosphor grid, a slow scan band and sparse falling glyphs
+      const col = g[0], st = 14;
+      c.strokeStyle = `rgba(${col},${th.light ? .08 : .055})`; c.lineWidth = 1; c.beginPath();
+      for (let x = (t * 2) % st; x < W; x += st) { c.moveTo(x, 0); c.lineTo(x, H); }
+      for (let y = 0; y < H; y += st) { c.moveTo(0, y); c.lineTo(W, y); }
+      c.stroke();
+      c.globalCompositeOperation = 'screen';
+      blob(W * .5, -H * .1, Math.max(W, H) * .8, col, .13);
+      blob(W * .5, H * 1.1, Math.max(W, H) * .6, g[1], .1);
+      const sy = (t * 16) % (H + 80) - 40, gr = c.createLinearGradient(0, sy - 36, 0, sy + 36);
+      gr.addColorStop(0, `rgba(${col},0)`); gr.addColorStop(.5, `rgba(${col},.07)`); gr.addColorStop(1, `rgba(${col},0)`);
+      c.fillStyle = gr; c.fillRect(0, sy - 36, W, 72);
+      if (!this.parts) { this.parts = []; let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 18; i++) this.parts.push([r(), .4 + r() * .9, r() * 50, Math.floor(r() * 1e6)]); }
+      const G = '01<>/{}[]#$%&*+=;:アカサタナ', fs = 7; c.font = fs + 'px ui-monospace,Menlo,monospace'; c.globalCompositeOperation = 'source-over';
+      for (const [x, sp, off, seed] of this.parts) {
+        const head = ((t * sp * 9 + off) % (H / fs + 14)), px = Math.round(x * W / fs) * fs;
+        for (let j = 0; j < 9; j++) { const row = Math.floor(head) - j; if (row < 0) continue; c.globalAlpha = (j ? .16 * (1 - j / 9) : .42); c.fillStyle = `rgb(${col})`; c.fillText(G[(seed + row * 7 + Math.floor(t * (j ? 0 : 3))) % G.length], px, row * fs); }
+      }
     } else if (k === 'silk') {
       c.globalCompositeOperation = th.light ? 'multiply' : 'screen';
       blob(W * .5, H * .45, Math.max(W, H) * .7, g[2], .35 * a);
@@ -113,6 +137,16 @@ const Bg = {
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
   }
 };
+
+// ---------- terminal typing ----------
+let typeTok = 0;
+function typeOut(el, text) {
+  const tok = ++typeTok;
+  if (!Look.motion()) { el.textContent = text; return; }
+  let i = 0; el.textContent = '';
+  const step = () => { if (tok !== typeTok) return; el.textContent = text.slice(0, ++i); if (i < text.length) setTimeout(step, 38 + Math.random() * 40); };
+  setTimeout(step, 60);
+}
 
 // ---------- count-up numbers ----------
 // <span data-count="12345">: animates cents from 0 to the value with the money formatter.

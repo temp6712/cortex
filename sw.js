@@ -1,8 +1,8 @@
 'use strict';
 // Offline cache for the app shell. Bump VERSION with every release: the app then shows "Update ready".
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const CACHE = 'cortex-' + VERSION;
-const SHELL = ['./', 'index.html', 'app.css', 'js/theme.js', 'js/core.js', 'js/md.js', 'js/map.js', 'js/app.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png'];
+const SHELL = ['./', 'index.html', 'app.css', 'js/theme.js', 'js/core.js', 'js/md.js', 'js/map.js', 'js/app.js', 'js/work.js', 'js/glass.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))));

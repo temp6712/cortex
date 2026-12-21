@@ -253,7 +253,7 @@ const Store = {
 };
 
 // ---------- Inbox sync (read-only: fetches encrypted files that Claude placed in inbox/) ----------
-const ALLOWED_TYPES = new Set(['note', 'map', 'event', 'account', 'category', 'txn', 'recurring']);
+const ALLOWED_TYPES = new Set(['note', 'map', 'event', 'account', 'category', 'txn', 'recurring', 'habit', 'goal', 'client', 'project', 'invoice', 'person', 'trip', 'doc', 'asset']);
 async function applyInbox(msg, ts) {
   let n = 0;
   for (const op of msg.ops || []) {

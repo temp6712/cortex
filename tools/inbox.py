@@ -10,7 +10,9 @@ with its private key, which never leaves the device. Nothing can be read back fr
   py tools/inbox.py list                          show inbox items
 
 payload.json: {"put": [ {record}, ... ], "del": ["record-id", ...]}
-Record types: note, map, event, account, category, txn, recurring (each needs "type").
+Record types: note, map, event, account, category, txn, recurring, habit, goal,
+client, project, invoice, person, trip, doc, asset (each needs "type").
+Events take cal: "personal" | "business". Same id again = update.
 """
 import base64, json, os, secrets, sys, time
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -21,7 +23,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INBOX = os.path.join(ROOT, 'inbox')
 PUBFILE = os.path.join(ROOT, 'tools', 'app.pub')
-TYPES = {'note', 'map', 'event', 'account', 'category', 'txn', 'recurring'}
+TYPES = {'note', 'map', 'event', 'account', 'category', 'txn', 'recurring', 'habit', 'goal', 'client', 'project', 'invoice', 'person', 'trip', 'doc', 'asset'}
 
 
 def b64url(b):
