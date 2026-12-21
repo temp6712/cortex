@@ -197,6 +197,36 @@ const Bio = {
   }
 };
 
+// ---------- wipe code ----------
+// A 6-digit code that, typed on the lock screen, erases everything on this device at once.
+// Only a salted PBKDF2 hash is stored (it must be checkable while locked). It can never equal the password.
+const Wipe = {
+  async hash(code, salt, iter) {
+    const base = await crypto.subtle.importKey('raw', enc.encode('cortex-wipe:' + code), 'PBKDF2', false, ['deriveBits']);
+    return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, 256));
+  },
+  async enabled() { const m = await IDB.get('meta', 'vault'); return !!(m && m.wipe); },
+  async set(code) {
+    if (!/^\d{6}$/.test(code)) throw new Error('format');
+    const meta = await IDB.get('meta', 'vault');
+    let same = false; try { const r = await Vault.unwrap(code, meta); r.fill(0); same = true; } catch (e) { }
+    if (same) throw new Error('same');
+    const salt = rand(16), iter = 200000;
+    meta.wipe = { v: 1, salt: b64(salt), iter, h: await this.hash(code, salt, iter) };
+    await IDB.put('meta', 'vault', meta); Vault.meta = meta;
+  },
+  async clear() { const meta = await IDB.get('meta', 'vault'); delete meta.wipe; await IDB.put('meta', 'vault', meta); Vault.meta = meta; },
+  async check(code) {
+    if (!/^\d{6}$/.test(code)) return false;
+    const meta = await IDB.get('meta', 'vault'); if (!meta || !meta.wipe) return false;
+    return (await this.hash(code, ub64(meta.wipe.salt), meta.wipe.iter)) === meta.wipe.h;
+  },
+  async run() {
+    await eraseAll();
+    try { const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('cx')) ks.push(k); } ks.forEach(k => localStorage.removeItem(k)); sessionStorage.clear(); } catch (e) { }
+  }
+};
+
 // ---------- Store (decrypted records live in memory only while unlocked) ----------
 const Store = {
   recs: new Map(),

@@ -1,6 +1,6 @@
 'use strict';
 // Cortex app: views and interactions. All data comes from Store (decrypted in memory while unlocked).
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = s => document.querySelector(s);
 const view = $('#view');
 const pad = n => String(n).padStart(2, '0');
@@ -49,8 +49,21 @@ function download(name, text, type) {
 // ---------- data helpers ----------
 const notesSorted = () => Store.list('note').sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updated || 0) - (a.updated || 0));
 const evSort = (a, b) => (a.date + (a.allDay ? '' : a.start || '')).localeCompare(b.date + (b.allDay ? '' : b.start || ''));
-const eventsOn = d => Store.list('event').filter(e => e.date === d).sort(evSort);
-function upcoming(days) { const t = today(), end = ymd(new Date(Date.now() + days * 864e5)); return Store.list('event').filter(e => e.date >= t && e.date <= end).sort(evSort); }
+function occurs(e, d) {
+  if (!e.date || d < e.date) return false;
+  if (!e.repeat) return d === e.date;
+  if (e.until && d > e.until) return false;
+  if (e.repeat === 'daily') return true;
+  if (e.repeat === 'weekly') return dateObj(d).getDay() === dateObj(e.date).getDay();
+  if (e.repeat === 'monthly') return d.slice(8) === e.date.slice(8);
+  if (e.repeat === 'yearly') return d.slice(5) === e.date.slice(5);
+  return false;
+}
+// occurrences carry the day they fall on; the id still opens the series
+const eventsOn = d => Store.list('event').filter(e => occurs(e, d)).map(e => e.date === d ? e : Object.assign({}, e, { date: d })).sort(evSort);
+function upcoming(days) { const out = []; const t0 = dateObj(today()).getTime(); for (let i = 0; i <= days; i++) out.push(...eventsOn(ymd(new Date(t0 + i * 864e5)))); return out; }
+const REPEATS = [['', 'Never'], ['daily', 'Every day'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year (birthdays)']];
+const EVCOLORS = ['', '#ff375f', '#ff9f0a', '#ffd60a', '#34c759', '#30d5c8', '#0a84ff', '#bf5af2', '#8e8e93'];
 const acctName = id => (Store.get(id) || {}).name || '—';
 const accounts = () => Store.list('account').sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name));
 const catOf = id => Store.get(id) || { name: 'Uncategorized', color: '#55525f' };
@@ -111,7 +124,7 @@ function noteItem(n) {
   <div class="meta"><span class="pill">${esc(n.nb || 'Daily')}</span>${t ? `<span class="pill">☑ ${d}/${t}</span>` : ''}${tags.map(x => `<span class="pill">#${esc(x)}</span>`).join('')}${n.src === 'claude' ? '<span class="pill claude">from Claude</span>' : ''}${n.unread ? '<span class="pill new">new</span>' : ''}<span>${ago(n.updated)}</span></div></button>`;
 }
 function evItem(e, showDate) {
-  return `<button type="button" class="item" data-act="openEvent" data-id="${esc(e.id)}"><div class="t"><span class="time">${e.allDay || !e.start ? 'all day' : esc(e.start)}</span>${esc(e.title || 'Event')}</div>${showDate || e.loc ? `<div class="meta">${showDate ? `<span>${esc(fmtDay(e.date))}</span>` : ''}${e.loc ? `<span>📍 ${esc(e.loc)}</span>` : ''}${e.unread ? '<span class="pill new">new</span>' : ''}</div>` : ''}</button>`;
+  return `<button type="button" class="item" data-act="openEvent" data-id="${esc(e.id)}"><div class="t">${e.color ? `<span class="evdot" style="background:${esc(e.color)}"></span>` : ''}<span class="time">${e.allDay || !e.start ? 'all day' : esc(e.start)}</span>${esc(e.title || 'Event')}${e.repeat ? ' <span class="mute" aria-label="repeats">↻</span>' : ''}</div>${showDate || e.loc ? `<div class="meta">${showDate ? `<span>${esc(fmtDay(e.date))}</span>` : ''}${e.loc ? `<span>📍 ${esc(e.loc)}</span>` : ''}${e.unread ? '<span class="pill new">new</span>' : ''}</div>` : ''}</button>`;
 }
 
 function vHome() {
@@ -133,6 +146,8 @@ function vHome() {
   const r = 26, C = 2 * Math.PI * r, fr = total ? done / total : 0;
   s += `<button type="button" class="w" data-act="tab" data-tab="notes"><span class="k"><i style="background:var(--ok)"></i>Tasks</span><span class="ringw"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="bg" cx="32" cy="32" r="${r}"/><circle class="fg" cx="32" cy="32" r="${r}" style="--c:${C.toFixed(1)};stroke-dasharray:${C.toFixed(1)};stroke-dashoffset:${(C * (1 - fr)).toFixed(1)}"/></svg><span><b>${total - done}</b><span class="sub">open of ${total}</span></span></span></button>`;
   s += `</div>`;
+  const hs = habits(), td = today();
+  s += `<h3 class="sec">Habits <button type="button" data-act="habits">${hs.length ? 'Edit' : 'Add'}</button></h3><div class="habits">${hs.map(h => { const on = (h.done || []).includes(td), st = streak(h); return `<button type="button" class="habit ${on ? 'done' : ''}" data-act="habitTog" data-id="${esc(h.id)}" aria-pressed="${on}"><span class="e">${esc(h.emoji || '•')}</span><span class="hn">${esc(h.name)}</span><span class="st">${st ? '🔥 ' + st + (st === 1 ? ' day' : ' days') : 'Tap when done'}</span></button>`; }).join('')}<button type="button" class="habit add" data-act="editHabit">+ Habit</button></div>`;
   const unread = [...Store.recs.values()].filter(r => r.unread);
   if (unread.length) {
     s += `<h3 class="sec">New from Claude <button type="button" data-act="readAll">Mark all read</button></h3><div class="list">`;
@@ -160,6 +175,8 @@ function vHome() {
 function vNotes() {
   const nbs = ['All'].concat(Store.sys().notebooks || []);
   let list = notesSorted();
+  if (S.nsort === 'az') list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || noteTitle(a).localeCompare(noteTitle(b)));
+  else if (S.nsort === 'old') list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (a.created || 0) - (b.created || 0));
   if (S.nb !== 'All') list = list.filter(n => (n.nb || 'Daily') === S.nb);
   if (S.tag) list = list.filter(n => mdTags(n.body).includes(S.tag));
   const q = S.nq.trim().toLowerCase();
@@ -167,7 +184,7 @@ function vNotes() {
   const tagCount = new Map(); for (const n of Store.list('note')) for (const t of mdTags(n.body)) tagCount.set(t, (tagCount.get(t) || 0) + 1);
   const tags = [...tagCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14);
   let s = `<input class="search" id="nq" type="search" placeholder="Search notes" value="${esc(S.nq)}" autocomplete="off">`;
-  s += `<div class="chips">${nbs.map(n => `<button type="button" class="chip ${S.nb === n ? 'on' : ''}" data-act="nb" data-nb="${esc(n)}">${esc(n)}</button>`).join('')}<button type="button" class="chip" data-act="newNb">+ Notebook</button></div>`;
+  s += `<div class="chips">${nbs.map(n => `<button type="button" class="chip ${S.nb === n ? 'on' : ''}" data-act="nb" data-nb="${esc(n)}">${esc(n)}</button>`).join('')}<button type="button" class="chip" data-act="newNb">+ Notebook</button><button type="button" class="chip" data-act="nsort">↕ ${({ az: 'A–Z', old: 'Oldest' })[S.nsort] || 'Recent'}</button></div>`;
   if (tags.length) s += `<div class="chips">${tags.map(([t, c]) => `<button type="button" class="chip ${S.tag === t ? 'on' : ''}" data-act="tagf" data-tag="${esc(t)}">#${esc(t)} <span class="mute">${c}</span></button>`).join('')}</div>`;
   s += list.length ? `<div class="list">${list.map(noteItem).join('')}</div>` : `<div class="empty">${q || S.tag || S.nb !== 'All' ? 'No notes match.' : 'No notes yet. Tap + to write one.'}</div>`;
   return s;
@@ -184,7 +201,7 @@ function vMaps() {
 
 function vCal() {
   const m = S.calMonth, first = dateObj(m + '-01'), lead = (first.getDay() + 6) % 7, dim = daysIn(m), t = today();
-  const evDays = new Map(); for (const e of Store.list('event')) if (e.date && e.date.slice(0, 7) === m) evDays.set(e.date, (evDays.get(e.date) || 0) + 1);
+  const evDays = new Map(); for (let d = 1; d <= daysIn(m); d++) { const ds = m + '-' + pad(d), n = eventsOn(ds).length; if (n) evDays.set(ds, n); }
   let s = `<div class="calhead"><button type="button" class="ib" data-act="calPrev" aria-label="Previous month"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button><b>${esc(fmtMonth(m))}</b><button type="button" class="ib" data-act="calNext" aria-label="Next month"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></div><div class="calgrid">`;
   s += ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="dow">${d}</div>`).join('');
   for (let i = 0; i < lead; i++) s += '<span></span>';
@@ -213,6 +230,8 @@ function vMoney() {
     s += `<div class="card"><div class="stat"><div class="k">Net worth · all accounts</div><div class="big num ${net < 0 ? 'neg' : ''}" data-count="${net}">${money(net)}</div></div></div>`;
     s += `<h3 class="sec">Accounts <button type="button" data-act="editAcct">Add</button></h3>`;
     s += `<div class="acards">${accts.map(acard).join('')}<button type="button" class="acard add" data-act="editAcct">+ Add card</button></div>`;
+    const gs = goals();
+    s += `<h3 class="sec">Savings goals <button type="button" data-act="editGoal">Add</button></h3>` + (gs.length ? gs.map(goalHTML).join('') : '<div class="card mute">Save toward something: a watch, a trip, a safety cushion.</div>');
     s += `<h3 class="sec"><span>${esc(fmtMonth(m))}</span><span><button type="button" data-act="mPrev" aria-label="Previous month">‹</button><button type="button" data-act="mNext" aria-label="Next month">›</button></span></h3>`;
     s += `<div class="card"><div class="grid2"><div class="stat"><div class="k">Income</div><div class="v num pos">${money(st.inc)}</div></div><div class="stat"><div class="k">Spending</div><div class="v num neg">${money(st.exp)}</div></div></div><div class="stat" style="margin-top:10px"><div class="k">Left over</div><div class="v num ${st.inc - st.exp < 0 ? 'neg' : 'pos'}">${money(st.inc - st.exp)}</div></div></div>`;
     const cats = Store.list('category').filter(c => c.kind !== 'income').map(c => ({ c, spent: st.byCat.get(c.id) || 0 })).filter(x => x.spent || x.c.budget).sort((a, b) => b.spent - a.spent);
@@ -253,6 +272,58 @@ function budgetRow(c, spent) {
 }
 
 
+// ---------- habits ----------
+const habits = () => Store.list('habit').sort((a, b) => (a.order || 0) - (b.order || 0) || (a.created || 0) - (b.created || 0));
+function streak(h) {
+  const set = new Set(h.done || []); let d = dateObj(today()), n = 0;
+  if (!set.has(ymd(d))) d = new Date(d.getTime() - 864e5);
+  while (set.has(ymd(d)) && n < 3660) { n++; d = new Date(d.getTime() - 864e5); }
+  return n;
+}
+const last7 = () => { const t0 = dateObj(today()).getTime(); return [...Array(7)].map((_, i) => ymd(new Date(t0 - (6 - i) * 864e5))); };
+function habitsSheet() {
+  const hs = habits();
+  openSheet(head('Habits', '<button type="button" class="btn sm pri" data-act="editHabit">New</button>') +
+    (hs.length ? `<div class="list">${hs.map(h => { const set = new Set(h.done || []); return `<button type="button" class="item" data-act="editHabit" data-id="${esc(h.id)}"><div class="t" style="justify-content:space-between"><span>${esc(h.emoji || '•')} ${esc(h.name)}</span><span class="mute" style="font-weight:500">🔥 ${streak(h)}</span></div><div class="week">${last7().map(d => `<i class="${set.has(d) ? 'on' : ''}"></i>`).join('')}</div></button>`; }).join('')}</div>` : '<div class="empty">No habits yet. Small daily wins: water, a walk, reading.</div>'));
+}
+const HABIT_IDEAS = [['💧', 'Drink water'], ['🏃', 'Workout'], ['📖', 'Read'], ['🧘', 'Meditate'], ['💊', 'Vitamins'], ['🚶', '10k steps'], ['🛏️', 'Bed by 11'], ['📵', 'No phone in bed']];
+function habitEdit(id) {
+  const h = id ? Store.get(id) : { type: 'habit', name: '', emoji: '✨', done: [] };
+  openSheet(head(id ? 'Habit' : 'New habit', '<button type="button" class="btn sm pri" data-act="saveHabit">Save</button>') +
+    (id ? '' : `<div class="tpls">${HABIT_IDEAS.map(([e, n]) => `<button type="button" class="chip" data-act="habitIdea" data-e="${e}" data-n="${esc(n)}">${e} ${esc(n)}</button>`).join('')}</div>`) +
+    `<form data-form="habit"><input type="hidden" name="id" value="${esc(id || '')}"><div class="row"><label class="field" style="flex:0 0 84px"><span>Icon</span><input name="emoji" value="${esc(h.emoji || '')}" maxlength="4" style="text-align:center;font-size:22px"></label><label class="field"><span>Name</span><input name="name" value="${esc(h.name)}" required ${id ? '' : 'autofocus'}></label></div></form>` +
+    (id ? `<p class="mute" style="font-size:14px">Current streak: <b>${streak(h)} days</b> · done ${(h.done || []).length} times in total.</p><button type="button" class="btn danger wide" data-act="delRec" data-id="${esc(id)}">Delete habit</button>` : ''));
+}
+
+// ---------- savings goals ----------
+const goals = () => Store.list('goal').sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
+function goalHTML(g) {
+  const pct = g.target ? Math.min(100, (g.saved || 0) / g.target * 100) : 0, left = Math.max(0, (g.target || 0) - (g.saved || 0));
+  let plan = '';
+  if (g.date && left > 0) { const now = new Date(), d = dateObj(g.date), months = Math.max(1, (d.getFullYear() - now.getFullYear()) * 12 + d.getMonth() - now.getMonth()); plan = `${money(Math.ceil(left / months))} per month to reach it by ${esc(dateObj(g.date).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }))}`; }
+  else if (!left && g.target) plan = 'Reached. Well done.';
+  return `<button type="button" class="goal card" data-act="editGoal" data-id="${esc(g.id)}" style="margin-bottom:10px"><span class="gt"><b>${esc(g.emoji || '🎯')} ${esc(g.name)}</b><span class="amt">${money(g.saved || 0)} / ${money(g.target || 0)}</span></span><span class="bar" style="display:block"><i style="width:${pct.toFixed(1)}%"></i></span><span class="gs" style="display:block">${Math.round(pct)}%${plan ? ' · ' + plan : ''}</span></button>`;
+}
+function goalEdit(id) {
+  const g = id ? Store.get(id) : { type: 'goal', name: '', emoji: '🎯', target: 0, saved: 0, date: '' };
+  openSheet(head(id ? 'Goal' : 'New savings goal', '<button type="button" class="btn sm pri" data-act="saveGoal">Save</button>') +
+    `<form data-form="goal"><input type="hidden" name="id" value="${esc(id || '')}"><div class="row"><label class="field" style="flex:0 0 84px"><span>Icon</span><input name="emoji" value="${esc(g.emoji || '')}" maxlength="4" style="text-align:center;font-size:22px"></label><label class="field"><span>Name</span><input name="name" value="${esc(g.name)}" placeholder="e.g. Rolex, Porsche, Emergency fund" required ${id ? '' : 'autofocus'}></label></div>
+    <div class="row"><label class="field"><span>Target (€)</span><input name="target" inputmode="decimal" value="${((g.target || 0) / 100).toFixed(2)}"></label><label class="field"><span>Saved so far (€)</span><input name="saved" inputmode="decimal" value="${((g.saved || 0) / 100).toFixed(2)}"></label></div>
+    ${id ? '<label class="field"><span>Add to savings now (€) · optional</span><input name="add" inputmode="decimal" placeholder="0.00"></label>' : ''}
+    <label class="field"><span>Reach by (optional)</span><input name="date" type="date" value="${esc(g.date || '')}"></label></form>` +
+    (id ? `<button type="button" class="btn danger wide" data-act="delRec" data-id="${esc(id)}">Delete goal</button>` : ''));
+}
+
+// ---------- note templates ----------
+const TEMPLATES = {
+  journal: ['Journal', () => `## ${fmtDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })}\n\n**Grateful for**\n- \n\n**Today's focus**\n- [ ] \n\n**Notes**\n\n#journal`],
+  meeting: ['Meeting', () => `## Meeting · ${fmtDay(today())}\n\n**People:** \n\n**Agenda**\n- \n\n**Decisions**\n- \n\n**Action items**\n- [ ] \n\n#meeting`],
+  shopping: ['Shopping', () => '- [ ] \n- [ ] \n- [ ] \n\n#shopping'],
+  packing: ['Packing', () => '**Essentials**\n- [ ] Passport\n- [ ] Wallet & cards\n- [ ] Phone charger\n- [ ] Keys\n\n**Clothes**\n- [ ] \n\n**Toiletries**\n- [ ] \n\n#travel'],
+  workout: ['Workout', () => `## Workout · ${fmtDay(today())}\n\n- [ ] Warm-up\n- [ ] \n- [ ] \n- [ ] Stretch\n\n#fitness`],
+  weekly: ['Week plan', () => '## This week\n\n**Top 3**\n- [ ] \n- [ ] \n- [ ] \n\n**Mon**\n- \n**Tue**\n- \n**Wed**\n- \n**Thu**\n- \n**Fri**\n- \n\n#plan']
+};
+
 // ---------- premium cards ----------
 const MOTIFS = [['color', 'Color'], ['black', 'Black'], ['obsidian', 'Obsidian'], ['metal', 'Titanium'], ['gold', 'Gold'], ['carbon', 'Carbon'], ['marble', 'Marble'], ['holo', 'Holo']];
 const NFC = '<svg class="nfc" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 8a6 6 0 0 1 0 8M12 5.5a10 10 0 0 1 0 13M15.5 3a14 14 0 0 1 0 18"/></svg>';
@@ -288,17 +359,18 @@ function noteView(id) {
   markRead(n);
   const links = noteLinks(n);
   openSheet(head(noteTitle(n), `<button type="button" class="ib" data-act="pinNote" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin' : 'Pin'}">${n.pinned ? '📌' : '<svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v7"/></svg>'}</button><button type="button" class="btn sm pri" data-act="editNote" data-id="${esc(n.id)}">Edit</button>`) +
-    `<div class="meta" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px"><span class="pill">${esc(n.nb || 'Daily')}</span>${n.src === 'claude' ? '<span class="pill claude">from Claude</span>' : ''}<span class="pill">edited ${esc(ago(n.updated))}</span></div>` +
+    `<div class="meta" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px"><span class="pill">${esc(n.nb || 'Daily')}</span>${n.src === 'claude' ? '<span class="pill claude">from Claude</span>' : ''}<span class="pill">edited ${esc(ago(n.updated))}</span><span class="pill">${(String(n.body || '').match(/\S+/g) || []).length} words</span></div>` +
     `<article class="md" data-note="${esc(n.id)}">${md(n.body) || '<p class="mute">Empty note.</p>'}</article>` +
     `<h3 class="sec">Mind map links <button type="button" data-act="linkNote" data-id="${esc(n.id)}">Link</button></h3>` +
     (links.length ? `<div class="chips" style="flex-wrap:wrap">${links.map((l, i) => { const m = Store.get(l.m); return `<button type="button" class="chip" data-act="openLink" data-id="${esc(n.id)}" data-i="${i}">🧠 ${esc((m && m.title) || 'Map')} › ${esc(l.a)}${l.k ? ' › ' + esc(l.k) : ''}</button>`; }).join('')}</div>` : '<p class="mute" style="font-size:14px;margin:0 4px">Not linked to a map yet.</p>') +
-    `<div style="display:flex;gap:8px;margin-top:24px"><button type="button" class="btn danger" data-act="delNote" data-id="${esc(n.id)}">Delete</button></div>`, true);
+    `<div style="display:flex;gap:8px;margin-top:24px;flex-wrap:wrap"><button type="button" class="btn" data-act="copyNote" data-id="${esc(n.id)}">Copy text</button><button type="button" class="btn" data-act="dupNote" data-id="${esc(n.id)}">Duplicate</button><button type="button" class="btn danger" data-act="delNote" data-id="${esc(n.id)}">Delete</button></div>`, true);
 }
 function noteEdit(id, preset) {
   const n = id ? Store.get(id) : Object.assign({ type: 'note', title: '', body: '', nb: S.nb !== 'All' ? S.nb : 'Daily', links: [] }, preset || {});
   const nbs = Store.sys().notebooks || ['Daily'];
   if (n.nb && !nbs.includes(n.nb)) nbs.push(n.nb);
   openSheet(head(id ? 'Edit note' : 'New note', `<button type="button" class="btn sm pri" data-act="saveNote">Save</button>`) +
+    (id ? '' : `<div class="tpls">${Object.entries(TEMPLATES).map(([k, [l]]) => `<button type="button" class="chip" data-act="tpl" data-k="${k}">${esc(l)}</button>`).join('')}</div>`) +
     `<form data-form="note"><input type="hidden" name="id" value="${esc(n.id || '')}"><input type="hidden" name="links" value="${esc(JSON.stringify(n.links || []))}">
      <label class="field"><span>Title</span><input name="title" value="${esc(n.title || '')}" placeholder="Optional" ${id ? '' : 'autofocus'}></label>
      <label class="field"><span>Notebook</span><select name="nb">${nbs.map(x => `<option ${x === n.nb ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
@@ -419,6 +491,8 @@ function eventEdit(id, date) {
     <label class="field"><span>Date</span><input name="date" type="date" value="${esc(e.date)}" required></label>
     <label class="field" style="display:flex;gap:10px;align-items:center"><input name="allDay" type="checkbox" ${e.allDay ? 'checked' : ''} style="width:22px;height:22px;min-height:0"><span style="margin:0;font-size:15px;color:var(--ink)">All day</span></label>
     <div class="row"><label class="field"><span>Start</span><input name="start" type="time" value="${esc(e.start || '')}"></label><label class="field"><span>End</span><input name="end" type="time" value="${esc(e.end || '')}"></label></div>
+    <div class="row"><label class="field"><span>Repeat</span><select name="repeat">${REPEATS.map(([v, l]) => `<option value="${v}" ${(e.repeat || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="field"><span>Until (optional)</span><input name="until" type="date" value="${esc(e.until || '')}"></label></div>
+    <div class="field"><span>Color</span><div class="accents">${EVCOLORS.map(c => `<button type="button" class="${(e.color || '') === c ? 'on' : ''} ${c ? '' : 'def'}" data-act="evColor" data-v="${c}" style="${c ? 'background:' + c : ''}" aria-label="${c || 'Default'}"></button>`).join('')}</div><input type="hidden" name="color" value="${esc(e.color || '')}"></div>
     <label class="field"><span>Location</span><input name="loc" value="${esc(e.loc || '')}"></label>
     <label class="field"><span>Reminder (in iPhone Calendar)</span><select name="alarm">${alarms.map(([v, l]) => `<option value="${v}" ${+e.alarm === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="field"><span>Notes</span><textarea name="notes" style="min-height:90px;font-family:inherit">${esc(e.notes || '')}</textarea></label></form>
@@ -430,6 +504,7 @@ function makeIcs(e) {
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Cortex//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT', 'UID:' + e.id + '@cortex', 'DTSTAMP:' + stamp];
   if (e.allDay || !e.start) { const nd = ymd(new Date(dateObj(e.date).getTime() + 864e5)).replace(/-/g, ''); L.push('DTSTART;VALUE=DATE:' + d, 'DTEND;VALUE=DATE:' + nd); }
   else { const st = e.start.replace(':', '') + '00'; let en = (e.end || e.start).replace(':', '') + '00'; if (en <= st) en = st; L.push('DTSTART:' + d + 'T' + st, 'DTEND:' + d + 'T' + en); }
+  if (e.repeat) L.push('RRULE:FREQ=' + e.repeat.toUpperCase() + (e.until ? ';UNTIL=' + e.until.replace(/-/g, '') + 'T235959' : ''));
   L.push('SUMMARY:' + icsEscape(e.title));
   if (e.loc) L.push('LOCATION:' + icsEscape(e.loc));
   if (e.notes) L.push('DESCRIPTION:' + icsEscape(e.notes));
@@ -532,7 +607,13 @@ function settingsSheet() {
    <div class="swatches">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="swatch ${Look.s.theme === k ? 'on' : ''}" data-act="setTheme" data-v="${k}"><span class="pv" style="display:block;background:radial-gradient(circle at 15% 10%,${t.glow[0]}aa,transparent 60%),radial-gradient(circle at 95% 90%,${t.glow[2]}aa,transparent 60%),${t.bg}"><i style="background:${t.acc}"></i><u style="background:${t.light ? '#1c1b19' : '#fff'}"></u></span><b>${esc(t.name)}</b></button>`).join('')}</div>
    <p class="mute" style="font-size:13px;margin:14px 0 8px">Background</p>
    <div class="chips" style="flex-wrap:wrap;margin:0;padding:0">${Object.entries(BACKGROUNDS).map(([k, l]) => `<button type="button" class="chip ${Look.s.bg === k ? 'on' : ''}" data-act="setBg" data-v="${k}">${esc(l)}</button>`).join('')}</div>
-   <div class="toggle" style="margin-top:10px"><span>Animations<br><span class="mute" style="font-size:13px">Off saves battery. iOS “Reduce Motion” always wins.</span></span><button type="button" data-act="setMotion" aria-pressed="${Look.s.motion}" aria-label="Animations"></button></div></div>
+   <p class="setl">Accent color</p><div class="accents">${ACCENTS.map(([c, l]) => `<button type="button" class="${Look.s.accent === c ? 'on' : ''} ${c ? '' : 'def'}" data-act="look" data-k="accent" data-v="${c}" style="${c ? 'background:' + c : ''}" aria-label="${l}"></button>`).join('')}</div>
+   <p class="setl">Font</p><div class="optrow">${[['system', 'SF Pro'], ['rounded', 'Rounded'], ['serif', 'New York']].map(([v, l]) => `<button type="button" class="chip ${Look.s.font === v ? 'on' : ''}" data-act="look" data-k="font" data-v="${v}">${l}</button>`).join('')}</div>
+   <p class="setl">Text size</p><div class="optrow">${[['s', 'Small'], ['m', 'Standard'], ['l', 'Large']].map(([v, l]) => `<button type="button" class="chip ${Look.s.size === v ? 'on' : ''}" data-act="look" data-k="size" data-v="${v}">${l}</button>`).join('')}</div>
+   <p class="setl">Open after unlock</p><div class="optrow">${Object.entries(TITLES).map(([v, l]) => `<button type="button" class="chip ${(Look.s.start || 'home') === v ? 'on' : ''}" data-act="look" data-k="start" data-v="${v}">${l}</button>`).join('')}</div>
+   <div class="toggle" style="margin-top:14px"><span>Clock on lock screen</span><button type="button" data-act="lookT" data-k="lockClock" aria-pressed="${!!Look.s.lockClock}" aria-label="Clock on lock screen"></button></div>
+   <div class="toggle"><span>Hide amounts<br><span class="mute" style="font-size:13px">Blurs every balance. The eye at the top switches it too.</span></span><button type="button" data-act="lookT" data-k="privacy" aria-pressed="${!!Look.s.privacy}" aria-label="Hide amounts"></button></div>
+   <div class="toggle" style="margin-top:4px"><span>Animations<br><span class="mute" style="font-size:13px">Off saves battery. iOS “Reduce Motion” always wins.</span></span><button type="button" data-act="setMotion" aria-pressed="${Look.s.motion}" aria-label="Animations"></button></div></div>
   <h3 class="sec">Notes from Claude</h3><div class="card">
    <p style="margin:0 0 8px">Last sync: <b>${esc(ago(sys.lastSync))}</b></p>
    <button type="button" class="btn wide" data-act="sync">Sync now</button>
@@ -541,6 +622,7 @@ function settingsSheet() {
    <button type="button" class="btn wide" style="margin-top:8px" data-act="copyPair">Copy pairing code</button></div>
   <h3 class="sec">Security</h3><div class="card">
    <div id="bioBox" style="margin:0 0 14px"></div>
+   <div id="wipeBox" style="margin:0 0 14px;padding-top:14px;border-top:1px solid var(--line)"></div>
    <label class="field"><span>Auto-lock after</span><select id="lockMin">${[1, 2, 5, 15, 30, 60].map(v => `<option value="${v}" ${v === (sys.lockMin || 5) ? 'selected' : ''}>${v} min</option>`).join('')}</select></label>
    <form data-form="pass"><label class="field"><span>Current password</span><input name="old" type="password" autocomplete="current-password" required></label><label class="field"><span>New password</span><input name="n1" type="password" autocomplete="new-password" required></label><label class="field"><span>Repeat new password</span><input name="n2" type="password" autocomplete="new-password" required></label><button type="submit" class="btn wide">Change password</button></form></div>
   <h3 class="sec">Notebooks</h3><div class="card"><label class="field"><span>Comma separated</span><input id="nbList" value="${esc((sys.notebooks || []).join(', '))}"></label><button type="button" class="btn wide" data-act="saveNbs">Save notebooks</button></div>
@@ -552,7 +634,14 @@ function settingsSheet() {
    <button type="button" class="btn wide" data-act="checkUpdate">Check for update</button>
    ${standalone ? '' : '<p class="mute" style="font-size:13px;margin:10px 0 0">Install: Safari → Share → Add to Home Screen. Data in the browser and in the installed app are separate.</p>'}</div>
   <h3 class="sec">Danger zone</h3><div class="card"><button type="button" class="btn danger wide" data-act="erase">Erase all data on this device</button></div>`, true);
-  bioBox();
+  bioBox(); wipeBox();
+}
+async function wipeBox(msg) {
+  const box = $('#wipeBox'); if (!box) return;
+  const on = await Wipe.enabled(), note = msg ? `<p class="err" style="margin:8px 0 0">${esc(msg)}</p>` : '';
+  box.innerHTML = on
+    ? `<div class="toggle"><span><b>Wipe code</b><br><span class="mute" style="font-size:13px">On. Typing it on the lock screen erases everything here at once.</span></span><button type="button" data-act="wipeOff" aria-pressed="true" aria-label="Remove wipe code"></button></div>${note}`
+    : `<form data-form="wipe"><p style="margin:0"><b>Wipe code</b></p><p class="mute" style="font-size:13px;margin:4px 0 10px">A 6-digit code for emergencies. Typed into the password field on the lock screen, it instantly and silently erases all data on this device, and the app looks brand new. Exported backups are not touched. Must differ from your password.</p><div class="row"><label class="field"><span>6-digit code</span><input name="c1" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label><label class="field"><span>Repeat</span><input name="c2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label></div><button type="submit" class="btn wide">Set wipe code</button></form>${note}`;
 }
 async function bioBox(stage, msg) {
   const box = $('#bioBox'); if (!box) return;
@@ -571,6 +660,28 @@ const ACT = {
   bioReg: async () => { try { const done = await Bio.register(); if (done) { bioBox('on'); toast('Face ID is on'); } else bioBox('confirm'); } catch (err) { Bio.drop(); bioBox(null, bioMsg(err)); } },
   bioConf: async () => { try { await Bio.confirm(); bioBox('on'); toast('Face ID is on'); } catch (err) { Bio.drop(); bioBox(null, bioMsg(err)); } },
   bioOff: async () => { if (!confirm('Turn off Face ID? You will unlock with your password.')) return; await Bio.disable(); bioBox(); toast('Face ID is off'); },
+  look: el => { Look.set({ [el.dataset.k]: el.dataset.v }); el.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); if (el.dataset.k === 'size') render(); },
+  lookT: el => { const k = el.dataset.k; Look.set({ [k]: !Look.s[k] }); el.setAttribute('aria-pressed', String(!!Look.s[k])); },
+  privacy: () => { Look.set({ privacy: !Look.s.privacy }); toast(Look.s.privacy ? 'Amounts hidden' : 'Amounts visible'); },
+  wipeOff: async () => { if (!confirm('Remove the wipe code?')) return; await Wipe.clear(); wipeBox(); toast('Wipe code removed'); },
+  evColor: el => { const f = el.closest('form'); f.color.value = el.dataset.v; el.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); },
+  habits: () => habitsSheet(),
+  editHabit: el => habitEdit(el && el.dataset && el.dataset.id),
+  habitIdea: el => { const f = $('#sheetBody form[data-form="habit"]'); f.emoji.value = el.dataset.e; f.name.value = el.dataset.n; },
+  saveHabit: async () => { const f = $('#sheetBody form[data-form="habit"]'); if (!f.reportValidity()) return; const fd = new FormData(f), id = fd.get('id'), h = id ? Store.get(id) : { type: 'habit', done: [], order: habits().length }; Object.assign(h, { name: String(fd.get('name')).trim(), emoji: String(fd.get('emoji') || '').trim() }); await Store.put(h); closeSheet(); render(); toast('Saved'); },
+  habitTog: async el => { const h = Store.get(el.dataset.id), td = today(), set = new Set(h.done || []); set.has(td) ? set.delete(td) : set.add(td); h.done = [...set].sort().slice(-800); await Store.put(h, true); render(); },
+  editGoal: el => goalEdit(el && el.dataset && el.dataset.id),
+  saveGoal: async () => {
+    const f = $('#sheetBody form[data-form="goal"]'); if (!f.reportValidity()) return;
+    const fd = new FormData(f), id = fd.get('id'), g = id ? Store.get(id) : { type: 'goal' };
+    const tg = parseMoney(fd.get('target')), sv = parseMoney(fd.get('saved')), add = parseMoney(fd.get('add'));
+    Object.assign(g, { name: String(fd.get('name')).trim(), emoji: String(fd.get('emoji') || '').trim(), target: isNaN(tg) ? 0 : tg, saved: (isNaN(sv) ? 0 : sv) + (isNaN(add) ? 0 : add), date: fd.get('date') || '' });
+    await Store.put(g); closeSheet(); render(); toast('Saved');
+  },
+  tpl: el => { const f = $('#sheetBody form[data-form="note"]'), t = TEMPLATES[el.dataset.k]; if (!f || !t) return; if (f.body.value.trim() && !confirm('Replace the text with this template?')) return; if (!f.title.value) f.title.value = t[0] === 'Journal' || t[0] === 'Workout' || t[0] === 'Meeting' ? t[0] + ' · ' + fmtDay(today()) : t[0]; f.body.value = t[1](); f.body.focus(); },
+  nsort: () => { S.nsort = ({ '': 'az', az: 'old', old: '' })[S.nsort || ''] ; render(); },
+  copyNote: el => { const n = Store.get(el.dataset.id); copyText((n.title ? n.title + '\n\n' : '') + (n.body || '')); },
+  dupNote: async el => { const n = Store.get(el.dataset.id), c = { type: 'note', title: (noteTitle(n) + ' (copy)').slice(0, 120), body: n.body || '', nb: n.nb, links: JSON.parse(JSON.stringify(n.links || [])) }; await Store.put(c); toast('Duplicated'); noteView(c.id); render(); },
   setTheme: el => { Look.set({ theme: el.dataset.v }); document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', b === el)); },
   setBg: el => { Look.set({ bg: el.dataset.v }); el.parentNode.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b === el)); },
   setMotion: el => { Look.set({ motion: !Look.s.motion }); el.setAttribute('aria-pressed', String(Look.s.motion)); },
@@ -617,7 +728,7 @@ const ACT = {
   saveEvent: async () => {
     const f = $('#sheetBody form[data-form="event"]'); if (!f.reportValidity()) return;
     const fd = new FormData(f), id = fd.get('id'), e = id ? Store.get(id) : { type: 'event' };
-    Object.assign(e, { title: String(fd.get('title')).trim(), date: fd.get('date'), allDay: !!fd.get('allDay'), start: fd.get('start') || '', end: fd.get('end') || '', loc: String(fd.get('loc') || '').trim(), notes: String(fd.get('notes') || ''), alarm: +fd.get('alarm') });
+    Object.assign(e, { title: String(fd.get('title')).trim(), date: fd.get('date'), allDay: !!fd.get('allDay'), start: fd.get('start') || '', end: fd.get('end') || '', loc: String(fd.get('loc') || '').trim(), notes: String(fd.get('notes') || ''), alarm: +fd.get('alarm'), repeat: fd.get('repeat') || '', until: fd.get('until') || '', color: fd.get('color') || '' });
     await Store.put(e); S.calSel = e.date; S.calMonth = e.date.slice(0, 7); render(); eventEdit(e.id); toast('Saved');
   },
   delEvent: async el => { if (!confirm('Delete this appointment?')) return; await Store.del(el.dataset.id); closeSheet(); render(); },
@@ -658,7 +769,7 @@ const ACT = {
   delRec: async el => {
     const r = Store.get(el.dataset.id); if (!r) return;
     if (r.type === 'account' && Store.list('txn').some(t => t.account === r.id || t.to === r.id)) return toast('This account still has transactions');
-    if (!confirm('Delete this ' + ({ txn: 'transaction', account: 'account', category: 'category', recurring: 'fixed cost' }[r.type] || 'item') + '?')) return;
+    if (!confirm('Delete this ' + ({ txn: 'transaction', account: 'account', category: 'category', recurring: 'fixed cost', habit: 'habit', goal: 'goal' }[r.type] || 'item') + '?')) return;
     await Store.del(r.id); closeSheet(); render();
   },
   homeChk: async el => { const n = Store.get(el.dataset.id); n.body = mdToggle(n.body, +el.dataset.line); await Store.put(n); render(); },
@@ -713,10 +824,17 @@ document.addEventListener('submit', async e => {
     const fd = new FormData(f);
     if (fd.get('n1') !== fd.get('n2')) return toast('New passwords differ');
     if (String(fd.get('n1')).length < 6) return toast('At least 6 characters');
+    if (await Wipe.check(String(fd.get('n1')))) return toast('Must differ from your wipe code');
     try { await Vault.changePass(fd.get('old'), fd.get('n1')); f.reset(); toast('Password changed'); } catch (err) { toast('Current password is wrong'); }
   } else if (f.dataset.form === 'bio') {
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Checking…';
     try { await Bio.check(new FormData(f).get('pw')); bioBox('create'); } catch (err) { bioBox(null, bioMsg(err)); }
+  } else if (f.dataset.form === 'wipe') {
+    const fd = new FormData(f), c1 = String(fd.get('c1')), c2 = String(fd.get('c2'));
+    if (!/^\d{6}$/.test(c1)) return wipeBox('Use exactly 6 digits.');
+    if (c1 !== c2) return wipeBox('The codes differ.');
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
+    try { await Wipe.set(c1); wipeBox(); toast('Wipe code set'); } catch (err) { wipeBox(err.message === 'same' ? 'This is your password. Choose a different code.' : 'Could not save: ' + err.message); }
   } else if (f.dataset.form === 'note') saveNoteForm();
   else if (f.dataset.form === 'event') ACT.saveEvent();
   else if (f.dataset.form === 'txn') ACT.saveTxn();
@@ -743,7 +861,7 @@ function tickClock() {
 }
 setInterval(tickClock, 5000);
 function showLock(first) {
-  $('#lock').hidden = false; $('#lkClock').hidden = first; tickClock();
+  $('#lock').hidden = false; $('#lkClock').hidden = first; $('#lock').classList.toggle('min', !first); tickClock();
   $('#lockForm').hidden = false; $('#lockErr').textContent = ''; $('#pass').value = ''; $('#pass2').value = '';
   $('#pass2Wrap').hidden = !first;
   $('#passLabel').textContent = first ? 'Choose a password' : 'Password';
@@ -768,6 +886,7 @@ $('#lockForm').addEventListener('submit', async e => {
   }
   btn.disabled = true; btn.textContent = first ? 'Creating…' : 'Unlocking…';
   try {
+    if (!first && /^\d{6}$/.test(p) && await Wipe.check(p)) { await Wipe.run(); location.reload(); return; }
     if (first) { await Vault.create(p); await seed(); } else await Vault.unlock(p);
     $('#pass').value = ''; $('#pass2').value = '';
     await afterUnlock();
@@ -778,7 +897,7 @@ $('#lockForm').addEventListener('submit', async e => {
 async function afterUnlock() {
   await Store.load(); await runRecurring();
   $('#lock').hidden = true; $('#app').hidden = false; idleAt = Date.now();
-  S.tab = 'home'; render(); animateView();
+  S.tab = TITLES[Look.s.start] ? Look.s.start : 'home'; render(); animateView();
   syncInbox().then(r => { if (r && r.n) { toast(r.n + ' new from Claude'); render(); } }).catch(() => { });
 }
 function bioMsg(err) {

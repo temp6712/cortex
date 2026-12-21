@@ -248,3 +248,66 @@ h3.sec button{border:0;background:none;color:var(--teal);font-size:13px;font-wei
 .btn.bio{min-height:54px;font-size:17px;border-radius:16px;margin-top:6px}
 .btn.bio svg{width:24px;height:24px}
 #pwBtn{margin-top:10px;background:none;border-color:transparent;color:var(--mute)}
+
+/* ---------- minimal lock ---------- */
+#lockGo{display:none}
+#lock.min{justify-content:space-between;gap:0}
+#lock.min #lkClock{margin-top:12vh}
+#lock.min #lkTime{font-weight:100}
+#lock.min .lockbox{position:relative;margin:auto 0 4vh;background:none;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;padding:0;width:min(300px,100%);animation:fade .8s .2s both}
+#lock.min .logo,#lock.min h1,#lock.min #lockMsg,#lock.min .field>span,#lock.min #lockBtn{display:none}
+#lock.min form{margin:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#lock.min .field{flex:1;margin:0}
+#lock.min .field input{background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:center;font-size:20px;letter-spacing:.18em;min-height:50px;padding:0 4px}
+#lock.min .field input::placeholder{letter-spacing:.04em;font-size:16px;color:var(--mute)}
+#lock.min .field input:focus{outline:0;border-bottom-color:var(--acc)}
+#lock.min #lockGo{display:grid;width:44px;height:44px;border-radius:50%;color:var(--mute)}
+#lock.min #lockErr{flex-basis:100%;text-align:center;font-size:13px;margin:8px 0 0;order:9}
+#lock.min #bioBtn{width:72px;height:72px;min-height:0;margin:0 auto;padding:0;border-radius:50%;background:var(--card);border:1px solid var(--line);color:var(--ink);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);display:grid;place-items:center}
+#lock.min #bioBtn svg{width:34px;height:34px;stroke-width:1.5}
+#lock.min #bioBtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+#lock.min #pwBtn{display:block;margin:14px auto 0;width:auto;min-height:36px;font-size:13px;font-weight:500;letter-spacing:.04em}
+#lock.min #bioBtn[hidden],#lock.min #pwBtn[hidden]{display:none}
+#lock.min #bioErr{text-align:center;font-size:13px}
+#lock.noclock #lkClock{visibility:hidden}
+
+/* ---------- customization ---------- */
+:root[data-font=rounded] body{font-family:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif}
+:root[data-font=serif] body{font-family:ui-serif,"New York",Georgia,serif}
+:root[data-font=serif] .num,:root[data-font=serif] .hv,:root[data-font=serif] #lkTime{font-family:-apple-system,system-ui,sans-serif}
+:root[data-size=s] #app{zoom:.92}:root[data-size=l] #app{zoom:1.1}
+.privacy .num,.privacy [data-count],.privacy .acard .b,.privacy .row2 b,.privacy .goal .amt{filter:blur(9px);transition:filter .3s}
+.privacy #eyeBtn{color:var(--acc)}
+.accents{display:flex;flex-wrap:wrap;gap:10px}
+.accents button{width:36px;height:36px;border-radius:50%;border:2px solid var(--line);padding:0}
+.accents button.on{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--ink)}
+.accents button.def{background:conic-gradient(from 0deg,#d4af37,#0a84ff,#30d5c8,#ff375f,#d4af37)}
+.optrow{display:flex;gap:8px;flex-wrap:wrap}
+.setl{font-size:13px;color:var(--mute);margin:16px 0 8px}
+.setl:first-child{margin-top:0}
+
+/* ---------- habits ---------- */
+.habits{display:flex;gap:10px;overflow-x:auto;margin:0 -16px;padding:2px 16px 6px;scrollbar-width:none}
+.habits::-webkit-scrollbar{display:none}
+.habit{flex:none;min-width:96px;border-radius:20px;border:1px solid var(--line);background:var(--card);padding:12px 12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px;color:inherit}
+.habit .e{font-size:24px;line-height:1}
+.habit .hn{font-size:14px;font-weight:600;white-space:nowrap}
+.habit .st{font-size:12px;color:var(--mute)}
+.habit.done{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.habit.done .st{color:inherit;opacity:.8}
+.habit.add{justify-content:center;align-items:center;color:var(--mute);border-style:dashed;background:none}
+.week{display:flex;gap:4px;margin-top:6px}
+.week i{width:14px;height:14px;border-radius:50%;background:var(--line);display:block}
+.week i.on{background:var(--acc)}
+
+/* ---------- goals, events, templates ---------- */
+.goal{display:block;width:100%;text-align:left;color:inherit}
+.goal .gt{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.goal .gt b{font-size:16px}
+.goal .amt{font-variant-numeric:tabular-nums;font-size:14px;color:var(--mute)}
+.goal .bar{height:10px;border-radius:5px;margin-top:8px}
+.goal .bar i{background:linear-gradient(90deg,var(--acc),var(--teal))}
+.goal .gs{font-size:12px;color:var(--mute);margin-top:6px}
+.evdot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.tpls{display:flex;gap:8px;overflow-x:auto;margin:0 0 12px;scrollbar-width:none}
+.tpls::-webkit-scrollbar{display:none}

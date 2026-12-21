@@ -25,14 +25,15 @@
   <div class="logo" aria-hidden="true"></div>
   <h1>Cortex</h1>
   <p id="lockMsg" class="mute">Loading…</p>
-  <button type="button" class="btn pri wide bio" id="bioBtn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1.5M15 9v1.5M12 9v4h-1M9 16c1.7 1.3 4.3 1.3 6 0"/></svg>Unlock with Face ID</button>
+  <button type="button" class="btn pri wide bio" id="bioBtn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1.5M15 9v1.5M12 9v4h-1M9 16c1.7 1.3 4.3 1.3 6 0"/></svg><span>Unlock with Face ID</span></button>
   <p id="bioErr" class="err" role="alert" hidden></p>
-  <button type="button" class="btn wide" id="pwBtn" hidden>Use password</button>
+  <button type="button" class="btn wide" id="pwBtn" hidden>Password</button>
   <form id="lockForm" autocomplete="off" hidden>
-   <label class="field"><span id="passLabel">Password</span><input id="pass" type="password" autocomplete="current-password" enterkeyhint="go" required></label>
+   <label class="field"><span id="passLabel">Password</span><input id="pass" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Password" required></label>
    <label class="field" id="pass2Wrap" hidden><span>Repeat password</span><input id="pass2" type="password" autocomplete="new-password"></label>
    <p id="lockErr" class="err" role="alert"></p>
    <button class="btn pri wide" id="lockBtn" type="submit">Unlock</button>
+   <button class="ib" id="lockGo" type="submit" aria-label="Unlock"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
   </form>
  </div>
 </section>
@@ -40,6 +41,7 @@
  <header id="top">
   <h1 id="title">Today</h1>
   <div class="topbtns">
+   <button type="button" class="ib" data-act="privacy" id="eyeBtn" aria-label="Hide amounts"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
    <button type="button" class="ib" data-act="search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
    <button type="button" class="ib" data-act="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
    <button type="button" class="ib" data-act="lock" aria-label="Lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>

@@ -10,10 +10,11 @@ const THEMES = {
   midnight: { acc: '#30d5c8', name: 'Midnight Aurora', bg: '#020b14', glow: ['#30d5c8', '#34c759', '#5e5ce6'], light: false, fx: 'stars', bar: '#06121c' },
   pearl: { acc: '#a8823a', name: 'Pearl', bg: '#f3f1ec', glow: ['#e9d6b1', '#c9d6ea', '#efd3dc'], light: true, fx: 'gradient', bar: '#f3f1ec' }
 };
+const ACCENTS = [['', 'Theme'], ['#d4af37', 'Gold'], ['#0a84ff', 'Blue'], ['#30d5c8', 'Teal'], ['#ff375f', 'Rose'], ['#bf5af2', 'Violet'], ['#ff9f0a', 'Amber'], ['#34c759', 'Green'], ['#e5e5ea', 'Silver']];
 const BACKGROUNDS = { auto: 'Theme default', aurora: 'Aurora', stars: 'Starfield', silk: 'Silk', gradient: 'Gradient', none: 'Plain' };
 
 const Look = {
-  s: { theme: 'obsidian', bg: 'auto', motion: true },
+  s: { theme: 'obsidian', bg: 'auto', motion: true, accent: '', font: 'system', size: 'm', lockClock: true, privacy: false, start: 'home' },
   load() {
     try { Object.assign(this.s, JSON.parse(localStorage.getItem('cx-look') || '{}')); } catch (e) { }
     if (!THEMES[this.s.theme]) this.s.theme = 'obsidian';
@@ -31,6 +32,14 @@ const Look = {
     const t = this.theme(), root = document.documentElement;
     root.dataset.look = this.s.theme;
     root.classList.toggle('nomotion', !this.motion());
+    root.classList.toggle('privacy', !!this.s.privacy);
+    root.dataset.font = this.s.font; root.dataset.size = this.s.size;
+    const a = /^#[0-9a-f]{6}$/i.test(this.s.accent) ? this.s.accent : '';
+    if (a) {
+      const v = parseInt(a.slice(1), 16), lum = (.299 * (v >> 16 & 255) + .587 * (v >> 8 & 255) + .114 * (v & 255)) / 255;
+      root.style.setProperty('--acc', a); root.style.setProperty('--accsoft', a + '2e'); root.style.setProperty('--acc-ink', lum > .6 ? '#141414' : '#fff');
+    } else ['--acc', '--accsoft', '--acc-ink'].forEach(k => root.style.removeProperty(k));
+    const lk = document.getElementById('lock'); if (lk) lk.classList.toggle('noclock', !this.s.lockClock);
     const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t.bg;
     Bg.restart();
   }
